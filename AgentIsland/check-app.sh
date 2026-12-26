@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+mkdir -p .build
+swiftc -swift-version 5 -parse-as-library Core.swift CodexMeter.swift Layout.swift Formats.swift Services.swift Store.swift Views.swift Shell.swift AppChecks.swift -o .build/check-app
+.build/check-app

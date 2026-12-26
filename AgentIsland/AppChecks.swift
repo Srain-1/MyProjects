@@ -1,0 +1,69 @@
+import AppKit
+import SwiftUI
+@main struct Checks {
+    @MainActor static func main() async throws {
+        _ = NSApplication.shared
+        let store = Store(testing:true)
+        precondition(store.page == .detail && store.agent == .codex)
+        store.compose(.claude)
+        precondition(store.page == .task && store.agent == .claude)
+        store.draft = "  "
+        store.send()
+        precondition(store.records.isEmpty)
+        store.select(.codex)
+        precondition(store.page == .task && store.agent == .codex)
+        store.back()
+        precondition(store.page == .overview)
+        store.select(.codex)
+        precondition(store.page == .detail && store.agent == .codex)
+        store.settings()
+        precondition(store.page == .settings)
+        store.back()
+        precondition(store.page == .detail)
+        store.compose(.codex)
+        store.draft = "本地测试"
+        store.send()
+        precondition(store.records.isEmpty && store.page == .settings)
+        store.back()
+        let fixture = Store(testing:true, operation: { r, rates in
+            precondition(r.agent == .codex && r.prompt == "本地测试")
+            let json = """
+            {"type":"item.completed","item":{"type":"agent_message","text":"测试通过"}}
+            {"type":"turn.completed","usage":{"input_tokens":500,"cached_input_tokens":100,"output_tokens":40}}
+            """
+            let data = try await Runner.run("/bin/cat",args:[],input:json,directory:"/tmp",timeout:2)
+            return try Runner.parse(r,output:data,rates:Rates(input:2,cached:1,output:10))
+        })
+        fixture.directory = "/tmp"
+        fixture.compose(.codex)
+        fixture.draft = "本地测试"
+        fixture.send()
+        fixture.draft = "重复"
+        fixture.send()
+        precondition(fixture.busy && fixture.records.count == 1)
+        for _ in 0..<100 where fixture.busy { try await Task.sleep(for:.milliseconds(30)) }
+        precondition(fixture.records.first?.reply == "测试通过" && fixture.records.first?.state == .success)
+        precondition(Summary(fixture.records,days:1).tokens == 540)
+        precondition(fixture.records[0].cost == 0.0013)
+        let isolated = Store(testing:true)
+        let synced = await fixture.refreshLocal()
+        precondition(!synced && isolated.usageRecords.isEmpty)
+        var imported = Record(agent:.codex, prompt:"", directory:"")
+        imported.state = .success
+        imported.usage = Usage(input: 20,output: 10)
+        imported.cost = 0.001
+        fixture.localUsage = [imported]
+        precondition(fixture.records.count == 1 && fixture.usageRecords.count == 2)
+        precondition(Summary(fixture.usageRecords, days:1).tokens == 570)
+        fixture.includeLocal = false
+        precondition(fixture.usageRecords.count == 1 && fixture.records[0].prompt == "本地测试")
+        print("PASS · Codex 用量合并、任务历史隔离和仅工作台筛选")
+        print("PASS · 本地子进程模拟发送、结果回填、防重、计费与汇总")
+        store.compose(.codex)
+        store.openHistory()
+        store.openRecord(Record(agent:.claude,prompt:"另一个任务",directory:"/tmp"))
+        store.back(); store.back()
+        precondition(store.agent == .codex && store.draft == "本地测试")
+        print("PASS · 页面跳转、单选、空任务拦截")
+    }
+}
