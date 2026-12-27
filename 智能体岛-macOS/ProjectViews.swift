@@ -81,7 +81,7 @@ extension ProjectLibrary {
             do {
                 let file = FileManager.default.temporaryDirectory
                     .appendingPathComponent("Report-\(service.port)-\(UUID().uuidString).command")
-                let script = "#!/bin/zsh -f\n\(command)\n"
+                let script = "\(service.launchGuard)\n\(command)\n"
                 try Data(script.utf8).write(to: file, options: .withoutOverwriting)
                 try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
                 markPending(service, active: true)
@@ -207,7 +207,9 @@ struct ProjectPage: View {
                         HStack { AgentMark(agent: .codex).frame(width: 17, height: 17); Text("Codex") }.shortcut()
                     }
                 }
-                action(item, primary: true)
+                if !item.available || item.isReport || item.site != nil {
+                    action(item, primary: true)
+                }
             }.padding(.top, 16)
         }
         .padding(20).islandCard()

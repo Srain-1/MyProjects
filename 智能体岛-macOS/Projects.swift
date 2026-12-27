@@ -22,8 +22,13 @@ struct LocalProject: Codable, Identifiable {
     var isReport: Bool { path == Self.report }
     var isIsland: Bool { path == Self.island }
     var site: URL? {
-        let index = url.appendingPathComponent("dist/index.html")
-        return path == Self.space && FileManager.default.fileExists(atPath: index.path) ? index : nil
+        path == Self.space ? Self.index(in: url.appendingPathComponent("dist")) : nil
+    }
+    static func index(in dist: URL) -> URL? {
+        let index = dist.appendingPathComponent("index.html")
+        guard index.resolvingSymlinksInPath().path == index.path,
+              (try? index.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return index
     }
     var title: String {
         if isIsland { return "智能体岛" }
@@ -85,6 +90,31 @@ enum ReportService: CaseIterable {
 
     static func ready(states: [Self: PortState]) -> [Self] {
         allCases.filter { states[$0] == .free }
+    }
+
+    private var lockName: String { "local.sr.AgentIsland.Report-\(port).lock" }
+
+    // The command file lives in the user's temporary directory. Keep the
+    // descriptor across exec, so even a slow process owns the lock until exit.
+    var launchGuard: String {
+        """
+        #!/bin/zsh -f
+        umask 077
+        lock="${0:A:h}/\(lockName)"
+        [[ ! -L "$lock" ]] && : >> "$lock" || exit 1
+        zmodload zsh/system || exit 1
+        zsystem flock -t 0 -e "$lock" || { print -u2 '服务正在启动或无法取得启动锁'; exit 75; }
+        """
+    }
+
+    func hasLaunchLock(in directory: URL = FileManager.default.temporaryDirectory) -> Bool {
+        let fd = open(directory.appendingPathComponent(lockName).path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var lock = flock()
+        lock.l_type = Int16(F_WRLCK)
+        lock.l_whence = Int16(SEEK_SET)
+        return fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type != F_UNLCK
     }
 
     // http.server follows symlinks, including ones pointing outside dist.
@@ -198,7 +228,8 @@ struct ProjectError: LocalizedError {
         for service in ReportService.allCases {
             let state = PortState.probe(service.port)
             if state == .occupied || (pending[service] ?? .distantPast) <= Date() { pending[service] = nil }
-            next[service] = pending[service] != nil ? .pending : state
+            let waiting = state == .free && (pending[service] != nil || service.hasLaunchLock())
+            next[service] = waiting ? .pending : state
         }
         if states != next { states = next }
     }

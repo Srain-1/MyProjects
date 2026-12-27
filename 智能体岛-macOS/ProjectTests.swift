@@ -30,6 +30,19 @@ import Foundation
         library.remove(project)
         precondition(library.projects.isEmpty && fm.fileExists(atPath: root.path))
 
+        let dist = root.appendingPathComponent("dist").resolvingSymlinksInPath()
+        try fm.createDirectory(at: dist, withIntermediateDirectories: false)
+        let index = dist.appendingPathComponent("index.html")
+        try Data().write(to: index)
+        precondition(LocalProject.index(in: dist) != nil)
+        try fm.removeItem(at: index)
+        try fm.createSymbolicLink(at: index, withDestinationURL: file)
+        precondition(LocalProject.index(in: dist) == nil)
+        try fm.removeItem(at: index)
+        try fm.createDirectory(at: index, withIntermediateDirectories: false)
+        precondition(LocalProject.index(in: dist) == nil)
+        try fm.removeItem(at: dist)
+
         let front = ReportService.frontend, back = ReportService.backend
         precondition(front.folder == LocalProject.report + "/frontend/dist")
         precondition(front.arguments == ["-I", "-m", "http.server", "5173", "--bind", "127.0.0.1"])
@@ -37,6 +50,13 @@ import Foundation
         try Data("ok".utf8).write(to: root.appendingPathComponent("index.html"))
         try fm.removeItem(at: alias)
         precondition(ReportService.safePreview(root))
+        try fm.createSymbolicLink(at: dist, withDestinationURL: root)
+        precondition(LocalProject.index(in: dist) == nil)
+        try fm.removeItem(at: dist)
+        try fm.createDirectory(at: dist, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+        precondition(!ReportService.safePreview(root))
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dist.path)
+        try fm.removeItem(at: dist)
         let secret = root.appendingPathComponent(".env")
         try Data().write(to: secret)
         precondition(!ReportService.safePreview(root))
@@ -64,6 +84,36 @@ import Foundation
         precondition(PortState.probe(port) == .occupied)
         close(fd)
         precondition(PortState.probe(port) == .free)
-        print("PASS projects — paths, favorites, recovery, launch arguments and local port conflicts")
+        try slowLaunch(in: root)
+        print("PASS projects — paths, favorites, recovery, safe previews, launch arguments, port conflicts and slow launches")
+    }
+
+    // Keep a mock command alive over stdin, without ever binding a service port.
+    static func slowLaunch(in root: URL) throws {
+        let service = ReportService.backend
+        let script = root.appendingPathComponent("fake.command")
+        try Data((service.launchGuard + "\nexec /bin/cat\n").utf8).write(to: script)
+        func start(_ input: Pipe? = nil) throws -> Process {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-f", script.path]
+            process.standardInput = input ?? FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            return process
+        }
+        let pipe = Pipe()
+        let first = try start(pipe)
+        for _ in 0..<100 where !service.hasLaunchLock(in: root) { Thread.sleep(forTimeInterval: 0.01) }
+        precondition(service.hasLaunchLock(in: root) && !ReportService.frontend.hasLaunchLock(in: root))
+        let second = try start()
+        second.waitUntilExit()
+        precondition(second.terminationStatus == 75 && first.isRunning)
+        try pipe.fileHandleForWriting.close()
+        first.waitUntilExit()
+        precondition(!service.hasLaunchLock(in: root))
+        let retry = try start()
+        retry.waitUntilExit()
+        precondition(retry.terminationStatus == 0)
     }
 }
