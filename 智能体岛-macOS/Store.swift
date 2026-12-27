@@ -67,6 +67,7 @@ enum Page {
     private var refreshTask: Task<Void,Never>?
     private var messageTask: Task<Void,Never>?
     private var previous = Page.overview
+    private var beforeHistory = Page.tasks
     private var beforeResult = Page.tasks
     private var beforeCompose = Page.overview
 
@@ -112,7 +113,10 @@ enum Page {
     }
 
     func compose(_ choice: Provider) {
-        if page != .task { beforeCompose = page.section }
+        // Reopening the composer via the capsule while settings cover it must not
+        // make the two back buttons point to each other.
+        let origin = page == .settings ? previous : page
+        if origin != .task { beforeCompose = origin.section }
         agent = choice
         page = .task
     }
@@ -122,7 +126,10 @@ enum Page {
         selected = record.id
         page = .result
     }
-    func openHistory() { page = .history }
+    func openHistory() {
+        beforeHistory = page == .task ? .task : .tasks
+        page = .history
+    }
     func settings() {
         if page == .settings { back(); return }
         previous = page
@@ -132,7 +139,7 @@ enum Page {
         switch page {
         case .settings: page = previous
         case .result: page = beforeResult
-        case .history: page = .tasks
+        case .history: page = beforeHistory
         case .detail: page = .usage
         case .task: page = beforeCompose
         default: page = .overview

@@ -26,6 +26,11 @@ import SwiftUI
         precondition(store.page == .task && store.agent == .codex)
         store.back()
         precondition(store.page == .overview)
+        store.compose(.codex)
+        store.settings()
+        store.compose(.codex)
+        store.back()
+        precondition(store.page == .overview, "从设置页通过胶囊重开任务应保留最初的返回页")
         store.navigate(.usage)
         store.select(.codex)
         precondition(store.page == .detail && store.agent == .codex)
@@ -97,7 +102,7 @@ import SwiftUI
         store.openHistory()
         store.openRecord(Record(agent:.claude,prompt:"另一个任务",directory:"/tmp"))
         store.back(); store.back()
-        precondition(store.agent == .codex && store.draft == "本地测试")
+        precondition(store.page == .task && store.agent == .codex && store.draft == "本地测试")
         print("PASS · 页面跳转、单选、空任务拦截")
         let direct = Store(testing:true,operation:{ record,_ in
             try await Task.sleep(for:.seconds(10))
@@ -112,5 +117,13 @@ import SwiftUI
         for _ in 0..<100 where direct.busy { try await Task.sleep(for:.milliseconds(20)) }
         precondition(!direct.busy && direct.running == nil && direct.records.first?.state == .stopped)
         print("PASS · 直接发送、任务中心运行状态与手动停止")
+        let sizing = Store(testing:true)
+        for page in [Page.overview, .tasks, .usage, .projects, .detail, .settings, .task] {
+            sizing.page = page
+            let host = NSHostingView(rootView:IslandRoot(store:sizing))
+            let size = host.fittingSize
+            precondition(size.width == IslandSize.width && size.height == 706, "面板布局溢出")
+        }
+        print("PASS · 五个导航页、用量详情和新建任务统一尺寸")
     }
 }
