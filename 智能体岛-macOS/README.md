@@ -23,7 +23,8 @@
 
 - 初次运行会加入本机存在的 Report-MES、智能体岛、MyProjects 和 AI 空间。AI 空间有 dist/index.html 时可打开该静态页面。
 - 对 /Users/software/Report-MES 的「一键启动」，先检测本机 5173、8000 端口，跳过被占用的端口。端口占用不代表对应服务正常。确认命令后在终端运行可用服务，在相应终端按 Control-C 停止。仅在信任该项目时确认。
-- 前端通过本机 Python 预览 frontend/dist 已构建的静态页面，仅绑定 127.0.0.1，不包含热更新。后端需要 backend 下的 .venv-mac 或 .venv 中已有可执行的 macOS Python、uvicorn 和项目依赖。环境缺失时会提示，工具不会自动安装依赖或操作数据库。
+- 前端通过本机 Python 预览 frontend/dist 已构建的静态页面，仅绑定 127.0.0.1，不包含热更新。后端需要 backend 下的 .venv-mac 或 .venv 中已有可执行的 macOS Python、uvicorn 和项目依赖。环境缺失时启动台会提示，不会自动安装依赖。
+- 启动台本身不执行数据库命令。Report-MES 后端启动时会调用 `init_db()`，可能建表或写入初始数据。如果已启用 SQLite 镜像，后端还会启动镜像同步并可能更新数据。请在启动前核对后端的数据库和镜像配置。
 
 ## 接入与本机数据
 

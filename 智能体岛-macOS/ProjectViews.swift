@@ -52,6 +52,9 @@ extension ProjectLibrary {
         alert.messageText = commands.isEmpty ? "请先准备 Report-MES 运行环境" : "在终端启动 Report-MES？"
         if !commands.isEmpty {
             notes.append("仅在信任此项目时启动。每个服务在独立终端中运行，按 Control-C 停止。")
+            if commands.contains(where: { $0.0 == .backend }) {
+                notes.append("后端启动时可能建表或写入初始数据。若已启用 SQLite 镜像，后端还会启动同步并可能更新数据。请先核对数据库和镜像配置。")
+            }
             notes += commands.map { $0.1 }
             let startTitle = commands.count == 1 ? "启动" + commands[0].0.title : "启动"
             alert.addButton(withTitle: startTitle)
