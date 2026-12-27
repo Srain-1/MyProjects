@@ -10,3 +10,5 @@ swiftc -swift-version 5 Core.swift PriceTests.swift -o .build/price
 .build/price
 swiftc -swift-version 5 Core.swift CodexMeter.swift MeterTests.swift -o .build/meter-tests
 .build/meter-tests
+swiftc -swift-version 5 -parse-as-library Projects.swift ProjectTests.swift -o .build/project-tests
+.build/project-tests

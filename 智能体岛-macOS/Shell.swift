@@ -59,30 +59,39 @@ struct Chip: ViewModifier {
 }
 struct IslandRoot: View {
     @ObservedObject var store: Store
+    @StateObject private var library: ProjectLibrary
+    init(store: Store) {
+        self.store = store
+        _library = StateObject(wrappedValue: ProjectLibrary(testing: store.testing))
+    }
+    private var showsProviders: Bool { [.overview, .task, .usage, .detail].contains(store.page) }
+
     var body: some View {
         VStack(spacing:8) {
             if store.expanded {
                 VStack(spacing:0) {
                     Color.clear.frame(height:store.notch)
                     header.frame(height:40)
-                    if [.task,.overview,.detail].contains(store.page) {
+                    if showsProviders {
                         tabs.frame(height:46)
                     }
                     Group {
                         switch store.page {
+                        case .projects: ProjectPage(store: store, library: library)
+                        case .tasks: TaskCenter(store:store)
                         case .settings: Preferences(store:store)
                         case .history: Archive(store:store)
                         case .result: OutputView(store:store)
                         default: DashboardContent(store:store)
                         }
-                    }.frame(width:556,height:[.task,.overview,.detail].contains(store.page) ? 530 : 576)
+                    }.frame(width:556,height:showsProviders ? 530 : 576)
                     footer.frame(height:48)
                 }
                 .frame(width:IslandSize.width)
                 .background {
                     ZStack {
                         Smoke()
-                        LinearGradient(stops:[.init(color:.black,location:0),.init(color:.black.opacity(0.96),location:0.38),.init(color:Color(white:0.14).opacity(0.36),location:0.85),.init(color:Color(white:0.48).opacity(0.24),location:1)],startPoint:.top,endPoint:.bottom)
+                        LinearGradient(stops:[.init(color:.black,location:0),.init(color:.black.opacity(0.96),location:0.38),.init(color:Color(red:0.19,green:0.19,blue:0.26).opacity(0.42),location:0.80),.init(color:Color(red:0.43,green:0.43,blue:0.58).opacity(0.45),location:1)],startPoint:.top,endPoint:.bottom)
                     }
                 }
                 .clipShape(NotchShape())
@@ -96,7 +105,7 @@ struct IslandRoot: View {
             }
             capsule
         }
-        .font(.system(size:14,weight:.medium)).foregroundStyle(.white)
+        .font(.system(size:14,weight:.regular)).foregroundStyle(.white)
         .buttonStyle(.plain).preferredColorScheme(.dark).tint(.white)
     }
 
@@ -106,38 +115,38 @@ struct IslandRoot: View {
         }.help(label).accessibilityLabel(label)
     }
     private var header: some View {
-        HStack(spacing:9) {
-            Button { store.back() } label: {
-                HStack(spacing:6) {
-                    Image(systemName:"chevron.left").font(.caption.bold())
-                    Text(store.page == .task ? "用量统计" : [.detail,.overview,.history].contains(store.page) ? "返回任务" : "返回")
-                }.padding(.horizontal,11).frame(height:28).modifier(Chip())
+        HStack(spacing:6) {
+            HStack(alignment:.bottom, spacing:2.5) {
+                ForEach([7,12,17], id:\.self) { height in
+                    Capsule().fill(height == 17 ? Color.green : .white)
+                        .frame(width:4.5,height:CGFloat(height))
+                }
             }
-            Text(title).foregroundStyle(.secondary)
+            Text("智能体岛").font(.system(size:17, weight:.semibold))
             Spacer()
-            if store.page == .task { round("clock.arrow.circlepath","全部任务",store.openHistory) }
+            ForEach([Page.overview, .tasks, .usage, .projects, .settings], id:\.self) { page in
+                let labels: [Page:String] = [.overview:"总览",.tasks:"任务",.usage:"用量",.projects:"项目",.settings:"设置"]
+                let selected = store.page.section == page
+                Button { store.navigate(page) } label: {
+                    Text(labels[page] ?? "").font(.system(size:15,weight:selected ? .semibold : .medium))
+                        .frame(width:58,height:28)
+                        .background { if selected { Capsule().fill(.white.opacity(0.16)).modifier(Chip()) } }
+                        .contentShape(Capsule())
+                }.accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer()
             round(store.pinned ? "pin.fill" : "pin",store.pinned ? "取消固定" : "固定展开") {
                 store.pinned.toggle()
                 UserDefaults.standard.set(store.pinned,forKey:"pinned")
             }
             round("chevron.up","收起",store.toggle)
-        }.frame(width:556)
-    }
-    private var title:String {
-        switch store.page {
-        case .task: return "新建任务"
-        case .overview: return "用量统计"
-        case .detail: return "用量详情"
-        case .history: return "全部任务"
-        case .settings: return "设置"
-        case .result: return "任务详情"
-        }
+        }.frame(width:550)
     }
     private var tabs: some View {
         HStack(spacing:7) {
-            if store.page != .task {
+            if store.page.section == .usage {
                 Button { store.select(nil) } label: {
-                    Text("全部").padding(.horizontal,13).frame(height:28).modifier(Chip(selected:store.page == .overview))
+                    Text("全部").padding(.horizontal,13).frame(height:28).modifier(Chip(selected:store.page == .usage))
                 }
             }
             ForEach(Provider.allCases) { p in
@@ -146,43 +155,59 @@ struct IslandRoot: View {
                         AgentMark(agent:p).frame(width:18,height:18)
                         Text(p.rawValue)
                     }.padding(.leading,6).padding(.trailing,12).frame(height:28)
-                        .modifier(Chip(selected:store.agent == p && store.page != .overview))
+                        .modifier(Chip(selected:store.agent == p && store.page != .usage))
                 }
             }
             Spacer(minLength:0)
         }.frame(width:556)
     }
     private var footer: some View {
-        HStack(spacing:10) {
-            Text(store.refreshing ? "正在刷新…" : "更新于 " + (store.includeLocal ? store.localScanDate ?? store.refreshed : store.refreshed).formatted(date:.omitted,time:.shortened))
-                .foregroundStyle(.white.opacity(0.84)).help(store.quotaError)
-            if store.busy && store.page != .settings && store.page != .result {
-                Button("查看执行中的任务") { if let item = store.records.first { store.openRecord(item) } }
+        ZStack {
+            HStack {
+                Text(store.refreshing ? "正在刷新…" : "更新于 " + (store.includeLocal ? store.localScanDate ?? store.refreshed : store.refreshed).formatted(date:.omitted,time:.shortened))
+                    .font(.system(size:13)).foregroundStyle(.white.opacity(0.86)).help(store.quotaError)
+                Spacer()
+                round("arrow.clockwise","刷新用量") { store.refresh(manual:true) }.disabled(store.refreshing)
             }
-            Spacer()
-            round("arrow.clockwise","刷新用量") { store.refresh(manual:true) }.disabled(store.refreshing)
-            round("gearshape","设置",store.settings)
+            switch store.page {
+            case .projects:
+                Button { library.add(store) } label: {
+                    Label("添加项目",systemImage:"plus").padding(.horizontal,17).frame(height:32).modifier(Chip())
+                }
+            case .overview,.tasks,.usage:
+                Button { store.compose(store.agent) } label: {
+                    Label("新建任务",systemImage:"plus").font(.system(size:14,weight:.semibold))
+                        .foregroundStyle(.black).padding(.horizontal,19).frame(height:32)
+                        .background(.white,in:Capsule())
+                }.keyboardShortcut("n", modifiers:.command)
+            default:
+                Button(action:store.back) {
+                    Label("返回",systemImage:"chevron.left").padding(.horizontal,16).frame(height:30).modifier(Chip())
+                }
+            }
         }.frame(width:546)
     }
     private var capsule: some View {
         Button { store.toggle() } label: {
             HStack(spacing:7) {
-                Circle().stroke(store.busy ? Color.orange : Color.green,lineWidth:2.2).frame(width:11,height:11)
-                if store.busy { Text((store.records.first?.agent.rawValue ?? "") + "  执行中") }
-                else if let quota = store.quota, quota.reset > store.now, store.agent == .codex && store.page != .overview {
-                    Text("周额度  \(quota.remaining)%")
-                    Text(quota.reset,style:.relative).foregroundStyle(.secondary)
-                    Text("重置")
-                } else {
+                let window = store.weekly ?? store.fiveHour
+                Circle().stroke(window?.remaining == 0 ? Color.orange : .green,lineWidth:2.2).frame(width:11,height:11)
+                if let window {
+                    Text("Codex  \(window.remaining)%")
+                } else { Text("智能体岛") }
+                Text("·")
+                if store.busy { Text("1 个任务运行中") }
+                else if store.pending != nil { Text("1 个任务待确认") }
+                else {
                     let today = Summary(store.usageRecords,days:1,now:store.now)
                     Text("今日 \(today.count) 次调用")
-                    Text(today.tokenLabel() + " Token").foregroundStyle(.white.opacity(0.84))
                 }
-            }.font(.system(size:13,weight:.semibold)).padding(.horizontal,14).frame(height:34)
+            }.font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.82)
+                .padding(.horizontal,14).frame(maxWidth:286).fixedSize(horizontal:true,vertical:false).frame(height:34)
                 .background { Smoke().clipShape(Capsule()) }
                 .background(.black.opacity(0.7),in:Capsule())
                 .modifier(Chip())
-        }.help("智能体岛 · 点击展开或收起")
+        }.help("智能体岛 · 点击展开或收起 · Codex 显示" + (store.weekly == nil ? "5 小时" : "每周") + "剩余额度")
         .contextMenu {
             Button("新建任务") { store.compose(store.agent); if !store.expanded { store.toggle() } }
             Button("退出智能体岛") { NSApp.terminate(nil) }
@@ -257,11 +282,14 @@ struct Preferences: View {
             HStack {
                 Text(message).font(.caption).foregroundStyle(.orange).lineLimit(2)
                 Spacer()
-                Button("保存设置",action:commit).buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                Button(action:commit) {
+                    Text("保存设置").fontWeight(.semibold).padding(.horizontal,16).frame(height:30)
+                        .foregroundStyle(.black).background(.white,in:Capsule())
+                }
             }
             Divider()
-            Toggle("统计本机 Codex 用量（含归档）",isOn:$store.includeLocal).toggleStyle(.switch)
-            Text("本机用量约每分钟同步，按标准 API 价格估算。工作台单价只用于新建任务。账户周额度每 5 分钟刷新。")
+            Toggle("统计本机 Codex 用量（含归档）",isOn:$store.includeLocal).toggleStyle(.switch).tint(.green)
+            Text("本机用量约每分钟同步，按标准 API 价格估算。工作台单价只用于新建任务。账户额度每 5 分钟刷新。")
                 .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
             HStack {

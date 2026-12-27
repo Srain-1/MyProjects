@@ -2,6 +2,11 @@ import Foundation
 import Security
 
 struct Quota {
+    var fiveHour: QuotaWindow?
+    var weekly: QuotaWindow?
+}
+
+struct QuotaWindow {
     let remaining: Int
     let reset: Date
 }
@@ -61,17 +66,24 @@ enum Runner {
     static func parseQuota(_ data: Data, now: Date = Date()) throws -> Quota {
         let result = object(data)?["result"] as? Object
         let indexed = result?["rateLimitsByLimitId"] as? [String: Object]
+        var quota = Quota()
         for limits in [indexed?["codex"], result?["rateLimits"] as? Object] {
-            for key in ["secondary", "primary"] {
-                guard let week = limits?[key] as? Object,
-                      week["windowDurationMins"] as? Int == 10080,
-                      let used = number(week["usedPercent"]) as? Int, (0...100).contains(used),
-                      let reset = number(week["resetsAt"]) as? Double,
+            if let name = limits?["limitId"] as? String, name != "codex" { continue }
+            for key in ["primary", "secondary"] {
+                guard let window = limits?[key] as? Object,
+                      let duration = window["windowDurationMins"] as? Int,
+                      let used = number(window["usedPercent"]) as? Int, (0...100).contains(used),
+                      let reset = number(window["resetsAt"]) as? Double,
                       reset > now.timeIntervalSince1970, reset < Date.distantFuture.timeIntervalSince1970 else { continue }
-                return Quota(remaining: 100 - used, reset: Date(timeIntervalSince1970: reset))
+                let value = QuotaWindow(remaining: 100 - used, reset: Date(timeIntervalSince1970: reset))
+                if duration == 300, quota.fiveHour == nil { quota.fiveHour = value }
+                if duration == 10080, quota.weekly == nil { quota.weekly = value }
             }
         }
-        throw ServiceError("未获取到 Codex 周额度，请检查登录状态和账户方案。")
+        guard quota.fiveHour != nil || quota.weekly != nil else {
+            throw ServiceError("未获取到 Codex 额度，请检查登录状态和账户方案。")
+        }
+        return quota
     }
 
     static func command(_ request: Record) throws -> (args: [String], input: String) {

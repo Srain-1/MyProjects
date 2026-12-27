@@ -1,10 +1,19 @@
 import SwiftUI
 import AppKit
 
-enum Page { case overview, detail, task, result, settings, history }
+enum Page {
+    case overview, tasks, usage, projects, settings, detail, task, result, history
+    var section: Page {
+        switch self {
+        case .detail: return .usage
+        case .task, .result, .history: return .tasks
+        default: return self
+        }
+    }
+}
 
 @MainActor final class Store: ObservableObject {
-    @Published var page = Page.detail
+    @Published var page = Page.overview
     @Published var agent = Provider.codex
     @Published var days = 30
     @Published var records = [Record]()
@@ -27,6 +36,16 @@ enum Page { case overview, detail, task, result, settings, history }
         return localStatus.isEmpty ? "本机 + 工作台" : localStatus
     }
     @Published var quota: Quota?
+    var weekly: QuotaWindow? {
+        guard let value = quota?.weekly, value.reset > now else { return nil }
+        return value
+    }
+    var fiveHour: QuotaWindow? {
+        guard let value = quota?.fiveHour, value.reset > now else { return nil }
+        return value
+    }
+    @Published private(set) var pending: Record?
+    var running: Record? { records.first { $0.state == .running } }
     @Published var draft = ""
     @Published var directory: String
     @Published var busy = false
@@ -42,13 +61,14 @@ enum Page { case overview, detail, task, result, settings, history }
     @Published var scale: CGFloat = 1
     var modal = false
     var onResize: () -> Void = {}
-    private let testing: Bool
+    let testing: Bool
     private var canSave = true
     private var job: Task<Void,Never>?
     private var refreshTask: Task<Void,Never>?
     private var messageTask: Task<Void,Never>?
     private var previous = Page.overview
-    private var beforeResult = Page.task
+    private var beforeResult = Page.tasks
+    private var beforeCompose = Page.overview
 
     typealias Operation = (Record, Rates) async throws -> Record
     private let operation: Operation?
@@ -80,14 +100,19 @@ enum Page { case overview, detail, task, result, settings, history }
         onResize()
     }
 
+    func navigate(_ target: Page) {
+        if target == .settings, page != .settings { previous = page }
+        page = target
+    }
+
     func select(_ choice: Provider?) {
-        if let choice {
-            agent = choice
-            if page != .task { page = .detail }
-        } else { page = .overview }
+        guard let choice else { page = .usage; return }
+        agent = choice
+        if page == .usage || page == .detail { page = .detail }
     }
 
     func compose(_ choice: Provider) {
+        if page != .task { beforeCompose = page.section }
         agent = choice
         page = .task
     }
@@ -107,8 +132,10 @@ enum Page { case overview, detail, task, result, settings, history }
         switch page {
         case .settings: page = previous
         case .result: page = beforeResult
-        case .history, .overview, .detail: page = .task
-        case .task: page = .overview
+        case .history: page = .tasks
+        case .detail: page = .usage
+        case .task: page = beforeCompose
+        default: page = .overview
         }
     }
     func pickFolder() {
@@ -165,7 +192,6 @@ enum Page { case overview, detail, task, result, settings, history }
 
     func refresh(manual:Bool = false) {
         now = Date()
-        if let quota, quota.reset <= now { self.quota = nil }
         guard !testing, !refreshing else { return }
         refreshing = true
         refreshTask = Task {
@@ -176,11 +202,11 @@ enum Page { case overview, detail, task, result, settings, history }
             do {
                 quota = try await request
                 quotaError = ""
-                if manual { flash(source + "，已获取 Codex 周额度") }
+                if manual { flash(source + "，已获取 Codex 额度") }
             } catch {
                 quota = nil
                 quotaError = error.localizedDescription
-                if manual { flash(source + "，未能获取 Codex 周额度") }
+                if manual { flash(source + "，未能获取 Codex 额度") }
             }
         }
     }
@@ -190,25 +216,63 @@ enum Page { case overview, detail, task, result, settings, history }
         do { try History.save(records); return true }
         catch { flash("保存失败，\(error.localizedDescription)"); return false }
     }
-    func send() {
+    private func preparedTask() -> Record? {
         let text = draft.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !busy, !text.isEmpty else { return }
-        guard available(agent) else { settings(); flash("请先在设置中连接 \(agent.rawValue)"); return }
-        if agent != .deepseek {
-            var folder:ObjCBool = false
-            guard FileManager.default.fileExists(atPath: directory,isDirectory:&folder), folder.boolValue else {
-                flash("请先选择有效的项目文件夹"); return
-            }
-        }
+        guard !text.isEmpty else { return nil }
         var record = Record(agent:agent,prompt:text,directory:directory)
         record.model = model(agent)
-        let pricing = rates(agent)
+        return valid(record) ? record : nil
+    }
+
+    private func valid(_ record: Record) -> Bool {
+        guard available(record.agent) else {
+            agent = record.agent
+            if page != .settings { settings() }
+            flash("请先在设置中连接 \(record.agent.rawValue)")
+            return false
+        }
+        if record.agent != .deepseek {
+            var folder:ObjCBool = false
+            guard FileManager.default.fileExists(atPath: record.directory,isDirectory:&folder), folder.boolValue else {
+                flash("请先选择有效的项目文件夹"); return false
+            }
+        }
+        return true
+    }
+
+    // Pending work is an in-memory snapshot. Never import it into usage or run it automatically.
+    func requestConfirmation() {
+        guard pending == nil else { page = .tasks; flash("请先处理待确认任务"); return }
+        guard let request = preparedTask() else { return }
+        pending = request
+        draft = ""
+        page = .tasks
+    }
+
+    func reject(_ id: UUID) {
+        guard pending?.id == id else { return }
+        pending = nil
+        flash("已拒绝，任务未发送")
+    }
+
+    func approve(_ id: UUID) {
+        guard !busy, var request = pending, request.id == id, valid(request) else { return }
+        request.date = Date()
+        if start(request) { pending = nil }
+    }
+
+    func send() {
+        guard !busy, let record = preparedTask() else { return }
+        if start(record) { draft = "" }
+    }
+
+    private func start(_ record: Record) -> Bool {
+        let pricing = rates(record.agent)
         now = Date()
         records.insert(record,at:0)
-        guard save() else { records.removeFirst(); return }
-        draft = ""
+        guard save() else { records.removeFirst(); return false }
         busy = true
-        openRecord(record)
+        page = .tasks
         job = Task {
             var result = record
             do {
@@ -225,6 +289,7 @@ enum Page { case overview, detail, task, result, settings, history }
             save()
             if record.agent == .codex && !Task.isCancelled { refresh() }
         }
+        return true
     }
     func stop() { job?.cancel() }
     func shutdown() { stop(); refreshTask?.cancel() }

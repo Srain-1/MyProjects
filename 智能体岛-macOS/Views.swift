@@ -5,8 +5,8 @@ struct IslandCard: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         content
             .background {
-                shape.fill(.black.opacity(0.57))
-                    .overlay(shape.fill(.white.opacity(0.086)))
+                shape.fill(Color(red:0.018,green:0.018,blue:0.038).opacity(0.68))
+                    .overlay(shape.fill(.white.opacity(0.078)))
                     .overlay(shape.strokeBorder(
                         LinearGradient(colors: [.white.opacity(0.31), .white.opacity(0.10), .white.opacity(0.23)],
                                        startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
@@ -108,6 +108,13 @@ struct DashboardContent: View {
         Group {
             switch store.page {
             case .overview:
+                let records = store.usageRecords.filter { $0.agent == store.agent }
+                VStack(spacing: 10) {
+                    OverviewQuota(store: store, today: Summary(records, days: 1, now: store.now))
+                    ActivityCard(records: records, now: store.now)
+                    TaskSummary(store: store)
+                }
+            case .usage:
                 VStack(spacing: 10) {
                     MetricsCard(summary: Summary(store.usageRecords, days: store.days, now: store.now), source: store.includeLocal ? "本机与工作台用量" : "工作台用量", days: $store.days)
                     AgentTable(store: store)
@@ -211,21 +218,84 @@ private struct AgentTable: View {
     }
 }
 
+private extension QuotaWindow {
+    func countdown(from now: Date) -> String {
+        let minutes = Int(ceil(reset.timeIntervalSince(now) / 60))
+        if minutes >= 1440 { return "\(minutes / 1440) 天 \(minutes / 60 % 24) 小时后重置" }
+        if minutes < 60 { return "\(minutes) 分后重置" }
+        return "\(minutes / 60) 小时 \(minutes % 60) 分后重置"
+    }
+}
+
+private struct OverviewQuota: View {
+    @ObservedObject var store: Store
+    let today: Summary
+    private var connected: Bool { store.weekly != nil || store.fiveHour != nil }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:11) {
+            HStack {
+                Text(store.agent.rawValue + (store.agent == .codex ? " 额度" : " 工作台"))
+                    .font(.system(size:16,weight:.semibold))
+                Spacer()
+                if store.agent == .codex {
+                    Circle().fill(connected ? islandGreen : .orange).frame(width:7,height:7)
+                    Text(connected ? "已连接" : store.refreshing ? "连接中" : "未获取额度")
+                        .font(.system(size:13)).help(store.quotaError)
+                } else {
+                    Button("连接设置", action:store.settings).font(.callout)
+                }
+            }
+            if store.agent == .codex {
+                HStack(spacing:21) {
+                    column("5 小时额度",store.fiveHour)
+                    Divider()
+                    column("每周额度",store.weekly)
+                }.frame(height:106).padding(.horizontal,4)
+            } else {
+                VStack(alignment:.leading,spacing:12) {
+                    Text("今日 Token 分布").foregroundStyle(.secondary)
+                    HStack {
+                        Metric(title:"输入",value:today.tokenLabel(\.input),size:20)
+                        Metric(title:"输出",value:today.tokenLabel(\.output),size:20)
+                        Metric(title:"缓存读取",value:today.tokenLabel(\.cached),size:20)
+                    }
+                    Text("仅统计从工作台发送的任务，未接入账户额度。").font(.caption).foregroundStyle(.secondary)
+                }.frame(height:106)
+            }
+            Divider()
+            HStack(spacing:20) {
+                Metric(title:"今日调用",value:today.count.formatted() + " 次")
+                Divider()
+                Metric(title:"今日 Token",value:today.tokenLabel())
+                Divider()
+                Metric(title:"估算费用",value:today.costLabel)
+            }.frame(height:54).padding(.horizontal,6)
+            .help(store.agent == .codex ? store.localLabel + " · 美元估算值，非账单" : "仅工作台 · 美元估算值，非账单")
+        }.padding(.horizontal,16).frame(height:247).islandCard()
+    }
+
+    private func column(_ title:String,_ window:QuotaWindow?) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(title)
+            HStack(alignment:.firstTextBaseline,spacing:9) {
+                Text(window.map { "\($0.remaining)%" } ?? "—")
+                    .font(.system(size:30,weight:.semibold)).monospacedDigit()
+                Text("剩余").font(.system(size:13))
+            }
+            Meter(fraction:Double(window?.remaining ?? 0)/100).frame(height:11)
+            Text(window?.countdown(from:store.now) ?? (store.refreshing ? "读取中…" : "暂无数据"))
+                .font(.system(size:13)).foregroundStyle(.white.opacity(0.86))
+        }.help(window?.reset.formatted() ?? store.quotaError)
+    }
+}
+
 private struct AgentDetail: View {
     @ObservedObject var store: Store
     let summary: Summary
 
-    private var quota: Quota? {
-        guard store.agent == .codex, let quota = store.quota, quota.reset > store.now else { return nil }
-        return quota
-    }
-
-    private var reset: String {
-        guard let quota else { return "暂无数据" }
-        let minutes = Int(ceil(quota.reset.timeIntervalSince(store.now) / 60))
-        if minutes >= 1440 { return "\(minutes / 1440) 天 \(minutes / 60 % 24) 小时后重置" }
-        return "\(minutes / 60) 小时 \(minutes % 60) 分后重置"
-    }
+    private var quota: QuotaWindow? { store.agent == .codex ? store.weekly : nil }
+    private var reset: String { quota?.countdown(from: store.now) ?? "暂无数据" }
 
     var body: some View {
         HStack(spacing: 11) {
@@ -412,9 +482,9 @@ private struct ActivityCard: View {
         let start = calendar.date(byAdding: .day, value: -364, to: calendar.startOfDay(for: now))!
         let matrix = columns
         let peak = Double(max(1, matrix.flatMap { $0 }.compactMap(\.tokens).max() ?? 0))
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             HStack(spacing: 6) {
-                Text("Token 活动").font(.system(size: 12, weight: .semibold))
+                Text("Token 活动").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 ForEach(ActivityMode.allCases, id: \.self) { choice in
                     Button { mode = choice } label: {
@@ -449,11 +519,11 @@ private struct ActivityCard: View {
                         }
                     }
                 }
-                .padding(.bottom, 34)
+                .padding(.bottom, 30)
                 .padding(.trailing, 10)
             }
             .defaultScrollAnchor(.trailing)
-            .frame(height: 129)
+            .frame(height: 125)
         }
         .padding(.horizontal, 16)
         .frame(maxHeight: .infinity)
@@ -506,6 +576,13 @@ private struct Composer: View {
                     .help(store.directory)
                 }
                 Spacer()
+                if connected {
+                    Button(action: store.requestConfirmation) {
+                        Label("稍后确认", systemImage: "clock")
+                    }
+                    .disabled(store.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || store.pending != nil)
+                    .help("暂存一个待确认任务，授权后才会发送")
+                }
                 if store.busy {
                     Button(action: store.stop) { Label("停止当前任务", systemImage: "stop.fill") }
                         .foregroundStyle(.red)

@@ -4,7 +4,19 @@ import SwiftUI
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         let store = Store(testing:true)
-        precondition(store.page == .detail && store.agent == .codex)
+        precondition(store.page == .overview && store.agent == .codex)
+        store.quota = Quota(fiveHour:QuotaWindow(remaining:0,reset:store.now.addingTimeInterval(1)),
+                            weekly:QuotaWindow(remaining:10,reset:store.now.addingTimeInterval(20)))
+        precondition(store.fiveHour?.remaining == 0 && store.weekly?.remaining == 10)
+        store.now = store.now.addingTimeInterval(2)
+        precondition(store.fiveHour == nil && store.weekly?.remaining == 10)
+        store.select(.claude)
+        precondition(store.page == .overview && store.agent == .claude)
+        store.navigate(.projects)
+        precondition(store.page == .projects)
+        store.navigate(.tasks)
+        precondition(store.page == .tasks)
+        store.navigate(.overview)
         store.compose(.claude)
         precondition(store.page == .task && store.agent == .claude)
         store.draft = "  "
@@ -14,6 +26,7 @@ import SwiftUI
         precondition(store.page == .task && store.agent == .codex)
         store.back()
         precondition(store.page == .overview)
+        store.navigate(.usage)
         store.select(.codex)
         precondition(store.page == .detail && store.agent == .codex)
         store.settings()
@@ -37,10 +50,31 @@ import SwiftUI
         fixture.directory = "/tmp"
         fixture.compose(.codex)
         fixture.draft = "本地测试"
-        fixture.send()
+        fixture.requestConfirmation()
+        precondition(!fixture.busy && fixture.records.isEmpty && fixture.page == .tasks)
+        let rejected = fixture.pending!.id
+        fixture.reject(rejected)
+        precondition(fixture.pending == nil && fixture.records.isEmpty && !fixture.busy)
+        fixture.compose(.codex)
+        fixture.draft = "本地测试"
+        fixture.requestConfirmation()
+        fixture.approve(rejected)
+        precondition(fixture.records.isEmpty && !fixture.busy)
+        let pendingID = fixture.pending!.id
+        fixture.compose(.claude)
+        fixture.directory = "/"
+        fixture.approve(pendingID)
+        fixture.approve(pendingID)
+        precondition(fixture.pending == nil && fixture.records.first?.directory == "/tmp")
+        print("PASS · 待确认不计费、拒绝、仅授权原任务一次")
         fixture.draft = "重复"
         fixture.send()
         precondition(fixture.busy && fixture.records.count == 1)
+        fixture.requestConfirmation()
+        let next = fixture.pending!.id
+        fixture.approve(next)
+        precondition(fixture.pending?.id == next && fixture.records.count == 1)
+        fixture.reject(next)
         for _ in 0..<100 where fixture.busy { try await Task.sleep(for:.milliseconds(30)) }
         precondition(fixture.records.first?.reply == "测试通过" && fixture.records.first?.state == .success)
         precondition(Summary(fixture.records,days:1).tokens == 540)
@@ -65,5 +99,18 @@ import SwiftUI
         store.back(); store.back()
         precondition(store.agent == .codex && store.draft == "本地测试")
         print("PASS · 页面跳转、单选、空任务拦截")
+        let direct = Store(testing:true,operation:{ record,_ in
+            try await Task.sleep(for:.seconds(10))
+            return record
+        })
+        direct.directory = "/tmp"
+        direct.compose(.codex)
+        direct.draft = "验证停止"
+        direct.send()
+        precondition(direct.busy && direct.page == .tasks && direct.running?.prompt == "验证停止")
+        direct.stop()
+        for _ in 0..<100 where direct.busy { try await Task.sleep(for:.milliseconds(20)) }
+        precondition(!direct.busy && direct.running == nil && direct.records.first?.state == .stopped)
+        print("PASS · 直接发送、任务中心运行状态与手动停止")
     }
 }

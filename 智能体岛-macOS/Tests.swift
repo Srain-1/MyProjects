@@ -66,13 +66,25 @@ extension Tests {
         let window = #"{"id":2,"result":{"rateLimits":{"secondary":{"usedPercent":32,"windowDurationMins":10080,"resetsAt":1800000000}}}}"#
         let now = Date(timeIntervalSince1970: 1799900000)
         let quota = try Runner.parseQuota(Data(window.utf8), now: now)
-        precondition(quota.remaining == 68 && quota.reset.timeIntervalSince1970 == 1800000000)
+        precondition(quota.fiveHour == nil && quota.weekly?.remaining == 68 && quota.weekly?.reset.timeIntervalSince1970 == 1800000000)
         let short = window.replacingOccurrences(of: "10080", with: "300")
-        precondition((try? Runner.parseQuota(Data(short.utf8), now: now)) == nil)
-        precondition((try? Runner.parseQuota(Data(window.utf8), now: quota.reset)) == nil)
+        let single = try Runner.parseQuota(Data(short.utf8), now: now)
+        precondition(single.fiveHour?.remaining == 68 && single.weekly == nil)
+        let both = #"{"result":{"rateLimits":{"secondary":{"usedPercent":95,"windowDurationMins":300,"resetsAt":1799900100},"primary":{"usedPercent":13,"windowDurationMins":10080,"resetsAt":1800000000}}}}"#
+        let windows = try Runner.parseQuota(Data(both.utf8), now: now)
+        precondition(windows.fiveHour?.remaining == 5 && windows.weekly?.remaining == 87)
+        let expired = try Runner.parseQuota(Data(both.utf8), now: now.addingTimeInterval(100))
+        precondition(expired.fiveHour == nil && expired.weekly?.remaining == 87)
+        for invalid in ["true", "-1", "101", "1.5"] {
+            let malformed = both.replacingOccurrences(of: "95", with: invalid)
+            let valid = try Runner.parseQuota(Data(malformed.utf8), now: now)
+            precondition(valid.fiveHour == nil && valid.weekly != nil)
+        }
+        print("PASS · 5 小时和每周额度独立解析、校验与过期")
+        precondition((try? Runner.parseQuota(Data(window.utf8), now: quota.weekly!.reset)) == nil)
         let alternate = #"{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":15,"windowDurationMins":10080,"resetsAt":1800000000}}}}}"#
         let primary = try Runner.parseQuota(Data(alternate.utf8), now: now)
-        precondition(primary.remaining == 85)
+        precondition(primary.weekly?.remaining == 85)
 
         let sensitive = "/usage\n秘密\""
         for provider in [Provider.claude, .agy, .codex] {
@@ -122,7 +134,7 @@ extension Tests {
         print("PASS · 四种回复、配额、用量、错误与子进程取消和超时")
         if CommandLine.arguments.contains("--quota") {
             let real = try await Runner.quota()
-            print("PASS · Codex 周额度剩余 \(real.remaining)% · \(real.reset)")
+            print("PASS · Codex 实时窗口 · 5 小时 \(real.fiveHour != nil) · 每周 \(real.weekly != nil)")
         }
     }
 }
