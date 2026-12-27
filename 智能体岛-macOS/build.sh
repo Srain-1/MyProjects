@@ -24,3 +24,4 @@ if ! mv "$APP" "$OUT"; then
   exit 1
 fi
 echo "$OUT"
+./build-launcher.sh
