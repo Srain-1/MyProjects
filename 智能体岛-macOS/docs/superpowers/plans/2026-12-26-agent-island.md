@@ -11,7 +11,7 @@
 **Spec:** ../specs/2026-12-26-agent-island.md
 
 ## Global Constraints
-三张已确认稿、单智能体发送、真实用量、只读默认值。应用独立放在 AgentIsland。无外部软件包。项目位于 MyProjects 仓库的 AgentIsland 子目录。
+三张已确认稿、单智能体发送、真实用量、只读默认值。应用位于 MyProjects 仓库的 `智能体岛-macOS` 子目录，无外部软件包。
 
 ## Review Focus
 - 日期边界包含今天，不把未来数据计入。
@@ -21,7 +21,7 @@
 - 小屏幕和刘海屏不能遮挡按钮。
 
 ### Task 1 · 数据
-- [x] 在 AgentIsland/Tests.swift 断言 Summary 的周期、计费与缺失值，检查历史恢复。先执行 ./test.sh 验证失败。
+- [x] 在 Tests.swift 断言 Summary 的周期、计费与缺失值，检查历史恢复。先执行 ./test.sh 验证失败。
 - [x] 在 Core.swift 实现 Record、Summary、Provider 和本机读写，复测。
 ### Task 2 · 调用
 - [x] 增加 CLI 输出、接口用量、额度和错误处理的失败用例。
