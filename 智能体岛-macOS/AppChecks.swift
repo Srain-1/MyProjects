@@ -4,12 +4,36 @@ import SwiftUI
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         let store = Store(testing:true)
+        let version = try System14.releaseVersion(Data(contentsOf:URL(fileURLWithPath:"Info.plist")))
+        precondition(version == "1.4")
+        precondition((try? System14.releaseVersion(Data())) == nil)
+        precondition(!store.system.shortcut && !store.system.desktop && !store.system.hideFullscreen)
+        let mixed = Store(testing:true)
+        mixed.includeLocal = false
+        mixed.localClaude = [Record(agent:.claude,prompt:"",directory:"/tmp")]
+        precondition(mixed.usageRecords.isEmpty)
+        mixed.claudeEnabled = true
+        precondition(mixed.usageRecords.count == 1 && mixed.sourceName.contains("本机"))
+        print("PASS · 版本校验、系统默认关闭、Claude 来源独立筛选")
         precondition(store.page == .overview && store.agent == .codex)
+        precondition(store.monthlyBudget == 0 && store.budgetThreshold == 80)
+        precondition(!store.setBudget("-0.5") && !store.setBudget("nan") && !store.setBudget("inf"))
+        precondition(store.setBudget(" 12.75 ") && store.monthlyBudget == 12.75)
+        precondition(!store.setBudget("abc") && store.monthlyBudget == 12.75)
+        precondition(store.setBudget("0") && store.monthlyBudget == 0)
+        precondition(store.capsuleMessage == nil)
+        store.reportCompletion(.success, tokens: 421)
+        precondition(store.capsuleMessage?.contains("421") == true)
+        store.busy = true
+        precondition(store.capsuleMessage == nil)
+        store.busy = false
+        print("PASS · 预算校验、任务完成反馈与运行状态优先级")
         store.quota = Quota(fiveHour:QuotaWindow(remaining:0,reset:store.now.addingTimeInterval(1)),
                             weekly:QuotaWindow(remaining:10,reset:store.now.addingTimeInterval(20)))
         precondition(store.fiveHour?.remaining == 0 && store.weekly?.remaining == 10)
         precondition(store.warningThreshold == 20 && store.quotaWarning?.remaining == 0)
         precondition(store.quotaWarning?.label == "5 小时")
+        precondition(store.capsuleMessage == nil)
         precondition(QuotaLevel(remaining: 5) == .critical && QuotaLevel(remaining: 6) == .low)
         precondition(QuotaLevel(remaining: 20) == .low && QuotaLevel(remaining: 21) == .normal)
         precondition(QuotaLevel(remaining: 29, warningThreshold: 30) == .low)

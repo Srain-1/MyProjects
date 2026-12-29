@@ -58,6 +58,7 @@ struct IslandRoot: View {
         _library = StateObject(wrappedValue: ProjectLibrary(testing: store.testing))
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("idleMetric") private var idleMetric = 0
     @State private var hovering = false
     @Namespace private var tabSelection
     private var showsProviders: Bool { [.overview, .task, .usage, .detail].contains(store.page) }
@@ -134,6 +135,7 @@ struct IslandRoot: View {
                 }.accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer()
+            round("arrow.up.left.and.arrow.down.right","打开分析工作台") { store.openStudio(nil) }
             round(store.pinned ? "pin.fill" : "pin",store.pinned ? "取消固定" : "固定展开") {
                 store.pinned.toggle()
                 UserDefaults.standard.set(store.pinned,forKey:"pinned")
@@ -164,7 +166,7 @@ struct IslandRoot: View {
     private var footer: some View {
         ZStack {
             HStack {
-                Text(store.refreshing ? "正在刷新…" : "更新于 " + (store.includeLocal ? store.localScanDate ?? store.refreshed : store.refreshed).formatted(date:.omitted,time:.shortened))
+                Text(store.refreshing ? "正在刷新…" : "更新于 " + ((store.includeLocal || store.claudeEnabled) ? store.localScanDate ?? store.refreshed : store.refreshed).formatted(date:.omitted,time:.shortened))
                     .font(.system(size:13)).foregroundStyle(.white.opacity(0.86)).help(store.quotaError)
                 Spacer()
                 round("arrow.clockwise","刷新用量") { store.refresh(manual:true) }.disabled(store.refreshing)
@@ -174,7 +176,13 @@ struct IslandRoot: View {
                 Button { library.add(store) } label: {
                     Label("添加项目",systemImage:"plus").padding(.horizontal,17).frame(height:32).modifier(Chip())
                 }
-            case .overview,.tasks,.usage:
+            case .usage:
+                Button { store.openStudio(nil) } label: {
+                    Label("分析工作台", systemImage:"chart.xyaxis.line")
+                        .fontWeight(.semibold).foregroundStyle(.black).padding(.horizontal,17)
+                        .frame(height:32).background(.white,in:Capsule())
+                }
+            case .overview,.tasks:
                 Button { store.compose(store.agent) } label: {
                     Label("新建任务",systemImage:"plus").font(.system(size:14,weight:.semibold))
                         .foregroundStyle(.black).padding(.horizontal,19).frame(height:32)
@@ -195,26 +203,36 @@ struct IslandRoot: View {
         let isHovering = hovering && !store.expanded
         return Button { store.toggle() } label: {
             HStack(spacing:8) {
-                if store.busy {
-                    ProgressView().controlSize(.small).accessibilityLabel("任务运行中")
-                } else if warning != nil {
-                    Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(tint)
+                if let message = store.capsuleMessage {
+                    Image(systemName:"checklist")
+                    Text(message)
                 } else {
-                    Circle().stroke(tint,lineWidth:2.2).frame(width:10,height:10)
-                }
-                if let warning {
-                    Text("\(warning.label)剩余 \(warning.remaining)%").foregroundStyle(tint)
-                } else if let window {
-                    Text("Codex  \(window.remaining)%")
-                } else { Text("智能体岛") }
-                Text("·").foregroundStyle(.secondary)
-                if store.busy { Text("任务运行中") }
-                else if store.pending != nil { Text("1 个待确认") }
-                else if isHovering, let window = store.fiveHour, warning == nil {
-                    Text("5 小时剩余 \(window.remaining)%")
-                } else {
-                    let today = Summary(store.usageRecords,days:1,now:store.now)
-                    Text("今日 \(today.count) 次调用")
+                    if store.busy { Pulse14() }
+                    else if warning != nil { Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(tint) }
+                    else { Circle().stroke(tint,lineWidth:2.2).frame(width:10,height:10) }
+                    if let warning {
+                        Text("\(warning.label)剩余 \(warning.remaining)%").foregroundStyle(tint)
+                    } else if store.busy, let running = store.running {
+                        Text(running.agent.rawValue)
+                    } else if let window {
+                        Text((store.weekly == nil ? "5 小时 " : isHovering ? "周额度 " : "Codex  ") + "\(window.remaining)%")
+                    } else { Text("智能体岛") }
+                    Text("·").foregroundStyle(.secondary)
+                    if store.busy { Text("任务运行中") }
+                    else if store.pending != nil { Text("1 个待确认").foregroundStyle(.orange) }
+                    else if isHovering, let five = store.fiveHour, store.weekly != nil, warning == nil {
+                        Text("5 小时 \(five.remaining)%")
+                        Text(Summary(store.usageRecords,days:1,now:store.now).costLabel)
+                    } else if let budget = store.budgetMessage, warning == nil {
+                        Text(budget).foregroundStyle(.orange)
+                    } else {
+                        let today = Summary(store.usageRecords,days:1,now:store.now)
+                        switch idleMetric {
+                        case 1: Text("今日 \(today.tokenLabel()) Token")
+                        case 2: Text("估算 " + today.costLabel)
+                        default: Text("今日 \(today.count) 次调用")
+                        }
+                    }
                 }
                 if isHovering { Image(systemName:"chevron.down").font(.caption.bold()) }
             }.font(.system(size:13,weight:.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.80)
@@ -230,6 +248,17 @@ struct IslandRoot: View {
         .animation(reduceMotion ? nil : .snappy(duration:0.22),value:store.busy)
         .help("智能体岛 · 点击展开或收起 · Codex " + (warning?.label ?? (store.weekly == nil ? "5 小时" : "每周")) + "剩余额度")
         .contextMenu {
+            Button("分析工作台") { store.openStudio(nil) }
+            Menu("切换智能体") {
+                ForEach(Provider.allCases) { provider in
+                    Button(provider.rawValue) {
+                        store.navigate(.overview)
+                        store.select(provider)
+                        store.showIsland()
+                    }
+                }
+            }
+            Divider()
             Button("新建任务") { store.compose(store.agent); if !store.expanded { store.toggle() } }
             Button("退出智能体岛") { NSApp.terminate(nil) }
         }
@@ -238,6 +267,7 @@ struct IslandRoot: View {
 
 struct Preferences: View {
     @ObservedObject var store:Store
+    @State private var tab = 0
     @State private var choice = Provider.codex
     @State private var model = ""
     @State private var secret = ""
@@ -267,6 +297,27 @@ struct Preferences: View {
         } catch { message = error.localizedDescription }
     }
     var body:some View {
+        VStack(spacing:12) {
+            Picker("设置分类", selection:$tab) {
+                Text("智能体").tag(0)
+                Text("连接检测").tag(1)
+                Text("预算与外观").tag(2)
+                Text("系统").tag(3)
+            }.pickerStyle(.segmented).labelsHidden()
+            ScrollView {
+                Group {
+                    switch tab {
+                    case 1: Connections14(store:store)
+                    case 2: Personal14(store:store)
+                    case 3: SystemPreferences14(system:store.system)
+                    default: agentSettings
+                    }
+                }.frame(width:520).padding(.vertical,5)
+            }.id(tab).frame(maxWidth:.infinity)
+        }.padding(.top,12)
+        .onAppear { update(store.agent) }.onChange(of:choice) { _, p in update(p) }
+    }
+    private var agentSettings:some View {
         VStack(alignment:.leading,spacing:11) {
             Picker("智能体",selection:$choice) {
                 ForEach(Provider.allCases) { p in Text(p.rawValue).tag(p) }
@@ -331,8 +382,7 @@ struct Preferences: View {
                 Spacer()
                 Button("退出智能体岛") { NSApp.terminate(nil) }
             }.padding(.bottom,12)
-        }.textFieldStyle(.roundedBorder).padding(.top,12)
-        .onAppear { update(store.agent) }.onChange(of:choice) { _, p in update(p) }
+        }.textFieldStyle(.roundedBorder)
     }
 }
 

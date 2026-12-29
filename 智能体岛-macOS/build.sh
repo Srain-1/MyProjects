@@ -12,7 +12,7 @@ cp Info.plist "$APP/Contents/"
 mkdir "$WORK/Island.iconset"
 swift Icon.swift "$WORK/Island.iconset"
 iconutil -c icns "$WORK/Island.iconset" -o "$APP/Contents/Resources/Island.icns"
-swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0" Core.swift CodexMeter.swift Layout.swift Formats.swift Services.swift Store.swift Glass.swift Breakdown.swift Trends.swift TrendCard.swift Projects.swift ProjectViews.swift TaskCenter.swift Views.swift Shell.swift App.swift -o "$APP/Contents/MacOS/AgentIsland"
+swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0" Core.swift CodexMeter.swift Layout.swift Formats.swift Services.swift Store.swift Island14.swift System14.swift Connections14.swift Analytics14.swift Glass.swift Breakdown.swift Trends.swift TrendCard.swift Projects.swift ProjectViews.swift TaskCenter.swift Views.swift Shell.swift App.swift -o "$APP/Contents/MacOS/AgentIsland"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 if test -e "$OUT"; then

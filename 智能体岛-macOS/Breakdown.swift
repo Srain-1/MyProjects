@@ -126,6 +126,10 @@ struct UsageBreakdown: View {
                 Button { store.compose(agent) } label: {
                     Image(systemName:"square.and.pencil").frame(width:28,height:28)
                 }.help("使用 \(agent.rawValue) 新建任务").accessibilityLabel("使用 \(agent.rawValue) 新建任务")
+            } else if mode == .project && !row.id.isEmpty {
+                Button { store.openStudio(row.id) } label: {
+                    Image(systemName:"arrow.up.right.square").frame(width:28,height:28)
+                }.help("查看项目用量分析").accessibilityLabel("查看项目用量分析")
             } else {
                 Color.clear.frame(width:28)
             }

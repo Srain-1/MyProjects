@@ -26,7 +26,7 @@ enum Runner {
     ] + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
         .map(String.init).filter { $0.hasPrefix("/") }
 
-    private static func path(_ agent: Provider) -> String? {
+    static func path(_ agent: Provider) -> String? {
         guard !agent.command.isEmpty else { return nil }
         return searchPaths.map { $0 + "/" + agent.command }.first {
             var directory: ObjCBool = false
@@ -335,7 +335,7 @@ extension Runner {
         guard status == errSecSuccess else { throw ServiceError("无法保存密钥，请检查钥匙串权限。") }
     }
 
-    private static func completion(_ record: Record) async throws -> Data {
+    private static func authorization() throws -> String {
         var query = keyQuery
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
@@ -343,9 +343,25 @@ extension Runner {
               let data = item as? Data, let key = String(data: data, encoding: .utf8), !key.isEmpty else {
             throw ServiceError("请在设置中保存 DeepSeek API 密钥并允许访问钥匙串。")
         }
+        return "Bearer " + key
+    }
+
+    // Explicit connection check. Do not follow redirects or send a prompt.
+    static func deepSeekModels() async throws -> (Data, Int) {
+        var request = URLRequest(url: URL(string: "https://api.deepseek.com/models")!)
+        request.setValue(try authorization(), forHTTPHeaderField: "Authorization")
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request, delegate: NoRedirect())
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    private static func completion(_ record: Record) async throws -> Data {
         var request = URLRequest(url: URL(string: "https://api.deepseek.com/chat/completions")!)
         request.httpMethod = "POST"
-        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.setValue(try authorization(), forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": record.model, "messages": [["role": "user", "content": record.prompt]]
