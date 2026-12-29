@@ -16,6 +16,15 @@ enum QuotaLevel {
 }
 
 struct IslandGlass: View {
+    @AppStorage("islandTone") private var tone = 0
+    @AppStorage("islandOpacity") private var density = 0.32
+    private var tint: Color {
+        switch tone {
+        case 1: return Color(red:0.025,green:0.15,blue:0.235)
+        case 2: return Color(red:0.19,green:0.14,blue:0.105)
+        default: return Color(red:0.04,green:0.05,blue:0.075)
+        }
+    }
     @Environment(\.accessibilityReduceTransparency) private var opaque
     var body: some View {
         ZStack {
@@ -24,7 +33,7 @@ struct IslandGlass: View {
             } else {
                 Smoke().opacity(0.72)
                 // The desktop shows through the blur. Keep a dark veil even over white windows.
-                Color(red:0.04,green:0.05,blue:0.075).opacity(0.32)
+                tint.opacity(density)
                 LinearGradient(stops:[
                     .init(color:.black.opacity(0.87), location:0),
                     .init(color:.black.opacity(0.38), location:0.20),

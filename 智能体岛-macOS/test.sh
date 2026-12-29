@@ -14,3 +14,7 @@ swiftc -swift-version 5 -parse-as-library Projects.swift ProjectTests.swift -o .
 .build/project-tests
 swiftc -swift-version 5 -parse-as-library Core.swift Trends.swift TrendTests.swift -o .build/trend-tests
 .build/trend-tests
+swiftc -swift-version 5 -parse-as-library -DANALYTICS_TEST Core.swift Layout.swift Formats.swift Trends.swift Analytics14.swift AnalyticsTests14.swift -o .build/analytics-tests
+.build/analytics-tests
+swiftc -swift-version 5 -D CONNECTION_TEST -parse-as-library Core.swift Services.swift Connections14.swift ConnectionTests14.swift -o .build/check-connections
+.build/check-connections

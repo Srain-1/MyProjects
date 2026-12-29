@@ -4,6 +4,7 @@ struct TrendCard: View {
     let records: [Record]
     let now: Date
     @Binding var days: Int
+    var showsPeriodPicker = true
     @State private var focus: Int?
     private let blue = Color(red:0.31,green:0.76,blue:1)
     private let silver = Color.white.opacity(0.58)
@@ -30,20 +31,24 @@ struct TrendCard: View {
             HStack(spacing:10) {
                 Text("Token 趋势").font(.system(size:16,weight:.semibold))
                 Spacer()
-                HStack(spacing:0) {
-                    ForEach([1,7,30],id:\.self) { period in
-                        Button {
-                            focus = nil
-                            days = period
-                        } label: {
-                            Text(period == 1 ? "今日" : "\(period) 天")
-                                .font(.system(size:12,weight:days == period ? .semibold : .regular))
-                                .frame(width:51,height:24)
-                                .background { if period == days { Color.clear.modifier(Chip(selected:true)) } }
-                                .contentShape(Capsule())
-                        }.accessibilityAddTraits(period == days ? .isSelected : [])
-                    }
-                }.padding(2).background(.black.opacity(0.16),in:Capsule())
+                if showsPeriodPicker {
+                    HStack(spacing:0) {
+                        ForEach([1,7,30],id:\.self) { period in
+                            Button {
+                                focus = nil
+                                days = period
+                            } label: {
+                                Text(period == 1 ? "今日" : "\(period) 天")
+                                    .font(.system(size:12,weight:days == period ? .semibold : .regular))
+                                    .frame(width:51,height:24)
+                                    .background { if period == days { Color.clear.modifier(Chip(selected:true)) } }
+                                    .contentShape(Capsule())
+                            }.accessibilityAddTraits(period == days ? .isSelected : [])
+                        }
+                    }.padding(2).background(.black.opacity(0.16),in:Capsule())
+                } else {
+                    Text(currentName).font(.callout).foregroundStyle(.secondary)
+                }
             }
             HStack(spacing:7) {
                 if let index { Text(stamp(index,in:series)).fontWeight(.semibold) }

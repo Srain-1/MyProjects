@@ -13,6 +13,38 @@ enum Page {
 }
 
 @MainActor final class Store: ObservableObject {
+    let system = System14()
+    @Published var studioProject: String?
+    var openStudio: (String?) -> Void = { _ in }
+    var showIsland: () -> Void = {}
+    @Published var monthlyBudget: Double = 0 {
+        didSet { if !testing { UserDefaults.standard.set(monthlyBudget, forKey: "monthlyBudgetUSD") } }
+    }
+    @Published var budgetThreshold = 80 {
+        didSet { if !testing { UserDefaults.standard.set(budgetThreshold, forKey: "budgetThreshold") } }
+    }
+    @discardableResult func setBudget(_ input: String) -> Bool {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.range(of: #"^[0-9]{1,9}(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,
+              let value = Double(text), value.isFinite else { return false }
+        monthlyBudget = value
+        return true
+    }
+    private var completionTimer: Task<Void, Never>?
+    @Published private var completionText: String?
+    var capsuleMessage: String? {
+        guard !busy, pending == nil, quotaWarning == nil else { return nil }
+        return completionText
+    }
+    func reportCompletion(_ state: Record.State, tokens: Int?) {
+        completionTimer?.cancel()
+        completionText = state.rawValue + (tokens.map { " · " + shortNumber($0) + " Token" } ?? "")
+        completionTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            self?.completionText = nil
+        }
+    }
+
     @Published var page = Page.overview
     @Published var agent = Provider.codex
     @Published var days = 30
@@ -44,7 +76,27 @@ enum Page {
     }
     private let localMeter = CodexMeter()
     private var scanning = false
-    var usageRecords: [Record] { includeLocal ? records + localUsage : records }
+    @Published var localClaude = [Record]()
+    @Published var claudeStatus = ""
+    private var claudeMeter = ClaudeMeter14()
+    @Published var claudeEnabled = false {
+        didSet {
+            guard !testing else { return }
+            UserDefaults.standard.set(claudeEnabled, forKey:"claudeLocalUsage")
+            if claudeEnabled {
+                claudeStatus = "正在同步"
+                Task { await refreshLocal() }
+            } else {
+                localClaude = []
+                claudeMeter = ClaudeMeter14()
+                claudeStatus = ""
+            }
+        }
+    }
+    var usageRecords: [Record] {
+        let rows = includeLocal ? records + localUsage : records
+        return claudeEnabled ? rows + localClaude : rows
+    }
     var localLabel:String {
         if !includeLocal { return "仅工作台" }
         return localStatus.isEmpty ? "本机 + 工作台" : localStatus
@@ -98,7 +150,11 @@ enum Page {
         directory = defaults.string(forKey:"folder") ?? (FileManager.default.fileExists(atPath:project + "/Core.swift") ? project : NSHomeDirectory() + "/Documents")
         guard !testing else { return }
         includeLocal = !defaults.bool(forKey:"workbenchOnly")
+        claudeEnabled = defaults.bool(forKey:"claudeLocalUsage")
         warningThreshold = defaults.object(forKey:"quotaWarningPercent") as? Int ?? 20
+        monthlyBudget = max(0, defaults.double(forKey:"monthlyBudgetUSD"))
+        let alert = defaults.integer(forKey:"budgetThreshold")
+        budgetThreshold = [80,90,100].contains(alert) ? alert : 80
         pinned = defaults.bool(forKey:"pinned")
         do { records = try History.load() } catch {
             canSave = false
@@ -221,20 +277,39 @@ enum Page {
         flash("已保存 \(p.rawValue) 设置")
     }
     @discardableResult func refreshLocal() async -> Bool {
-        guard includeLocal, !testing, !scanning else { return false }
+        guard (includeLocal || claudeEnabled), !testing, !scanning else { return false }
         scanning = true
-        defer { scanning = false }
-        do {
-            let fresh = try await localMeter.scan()
-            localUsage = fresh
-            localStatus = fresh.isEmpty ? "无本机用量" : ""
+        defer {
+            scanning = false
             now = Date()
             localScanDate = now
-            return true
-        } catch {
-            localStatus = localUsage.isEmpty ? "本机读取失败" : "上次同步数据"
-            return false
         }
+        var loaded = false
+        if includeLocal {
+            do {
+                let fresh = try await localMeter.scan()
+                localUsage = fresh
+                localStatus = fresh.isEmpty ? "无本机用量" : ""
+                loaded = true
+            } catch {
+                localStatus = localUsage.isEmpty ? "本机读取失败" : "上次同步数据"
+            }
+        }
+        if claudeEnabled {
+            let meter = claudeMeter
+            do {
+                let fresh = try await meter.scan()
+                if claudeEnabled && meter === claudeMeter {
+                    localClaude = fresh
+                    claudeStatus = fresh.isEmpty ? "无本机用量" : "已同步 \(fresh.count) 次调用"
+                }
+            } catch {
+                if claudeEnabled && meter === claudeMeter {
+                    claudeStatus = localClaude.isEmpty ? "读取失败" : "上次同步数据"
+                }
+            }
+        }
+        return loaded
     }
 
     func refresh(manual:Bool = false) {
@@ -245,7 +320,7 @@ enum Page {
             defer { refreshing = false; refreshed = Date(); now = refreshed }
             async let request = Runner.quota()
             let loaded = await refreshLocal()
-            let source = includeLocal ? (loaded ? "已更新本机用量" : localStatus) : "已更新工作台用量"
+            let source = includeLocal ? (loaded ? "已更新本机用量" : localStatus) : (claudeEnabled ? "Claude " + claudeStatus : "已更新工作台用量")
             do {
                 quota = try await request
                 quotaError = ""
@@ -332,6 +407,7 @@ enum Page {
             if let i = records.firstIndex(where: { $0.id == record.id }) { records[i] = result }
             now = Date()
             busy = false
+            reportCompletion(result.state, tokens:result.usage?.total)
             job = nil
             save()
             if record.agent == .codex && !Task.isCancelled { refresh() }

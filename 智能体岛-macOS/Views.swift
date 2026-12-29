@@ -38,12 +38,15 @@ private struct Metric: View {
     let title: String
     let value: String
     var size: CGFloat = 25
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(.system(size: size < 23 ? 11 : 12.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.84))
             Text(value)
+                .contentTransition(.numericText())
+                .animation(reduced ? nil : .easeInOut(duration:0.24),value:value)
                 .font(.system(size: size, weight: .semibold))
                 .monospacedDigit()
         }
@@ -95,12 +98,13 @@ struct DashboardContent: View {
                     OverviewQuota(store: store, today: Summary(records, days: store.trendDays, now: store.now))
                     TrendCard(records: records, now: store.now, days: $store.trendDays)
                         .frame(width:556,height:220)
-                    TaskSummary(store: store)
+                    if store.busy || store.pending != nil { TaskSummary(store:store) }
+                    else { Insight14(store:store) }
                 }
             case .usage:
                 VStack(spacing: 10) {
                     let summary = Summary(store.usageRecords, days: store.days, now: store.now)
-                    MetricsCard(summary: summary, source: store.includeLocal ? "本机与工作台用量" : "工作台用量", days: $store.days)
+                    MetricsCard(summary: summary, source: store.sourceName, days: $store.days)
                     UsageBreakdown(store: store, summary: summary)
                     ActivityCard(records: store.usageRecords, now: store.now)
                 }
@@ -196,7 +200,7 @@ private struct OverviewQuota: View {
                         Metric(title:"输出",value:today.tokenLabel(\.output),size:20)
                         Metric(title:"缓存读取",value:today.tokenLabel(\.cached),size:20)
                     }
-                    Text("仅统计从工作台发送的任务，未接入账户额度。").font(.caption).foregroundStyle(.secondary)
+                    Text(store.agent == .claude && store.claudeEnabled ? "本机 Claude Code 与工作台用量，未接入账户额度。" : "仅统计从工作台发送的任务，未接入账户额度。").font(.caption).foregroundStyle(.secondary)
                 }.frame(height:95)
             }
             Divider()
@@ -207,7 +211,7 @@ private struct OverviewQuota: View {
                 Divider()
                 Metric(title:"估算费用",value:today.costLabel)
             }.frame(height:54).padding(.horizontal,6)
-            .help(store.agent == .codex ? store.localLabel + " · 美元估算值，非账单" : "仅工作台 · 美元估算值，非账单")
+            .help(store.agent == .codex ? store.localLabel + " · 美元估算值，非账单" : "美元估算值，非账单")
         }.padding(.horizontal,16).frame(height:221).islandCard()
     }
 
@@ -276,7 +280,7 @@ private struct AgentDetail: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                     .help("本机统计含 Codex 已归档会话，每条新增用量计一次模型调用。切换后同时更新总览。")
-                } else { Text("工作台用量") }
+                } else { Text(store.agent == .claude && store.claudeEnabled ? "本机 + 工作台" : "工作台用量") }
                 Spacer()
                 Button { store.compose(store.agent) } label: {
                     HStack {

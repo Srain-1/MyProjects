@@ -306,6 +306,7 @@ struct ProjectPage: View {
     }
 
     @ViewBuilder private func menu(_ item: LocalProject) -> some View {
+        Button("项目用量分析") { store.openStudio(item.path) }
         if item.available {
             Button("在访达中打开") { open(item.url) }
             Button("在终端中打开") { library.terminal(item.url, store: store) }

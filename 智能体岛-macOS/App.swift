@@ -21,6 +21,7 @@ struct CanvasView:View {
 @main @MainActor final class IslandApp:NSObject,NSApplicationDelegate {
     let store = Store()
     var panel: Panel!
+    var studio: NSWindow?
     var status:NSStatusItem!
     var clicks:Any?
     var timer:Timer?
@@ -70,7 +71,10 @@ struct CanvasView:View {
             guard let self, self.store.expanded, self.store.page != .settings, !self.store.modal, !self.store.pinned else { return }
             self.store.toggle()
         }
+        store.openStudio = { [weak self] path in self?.presentStudio(project:path) }
+        store.showIsland = { [weak self] in self?.show() }
         position()
+        store.system.start(store:store, panel:panel)
         store.refresh()
         timer = Timer.scheduledTimer(withTimeInterval:30,repeats:true) { [weak self] _ in
             Task { @MainActor in
@@ -83,6 +87,36 @@ struct CanvasView:View {
             }
         }
     }
+    @objc private func showStudio() { presentStudio(project:nil) }
+
+    private func presentStudio(project: String?) {
+        if store.expanded { store.setExpanded(false) }
+        store.studioProject = project
+        if studio == nil {
+            let frame = NSScreen.main?.visibleFrame.size ?? CGSize(width:1280, height:800)
+            let size = NSSize(width:min(1100,frame.width-36), height:min(770,frame.height-68))
+            let window = NSWindow(contentRect:NSRect(origin:.zero,size:size),
+                                  styleMask:[.titled,.closable,.miniaturizable,.resizable],
+                                  backing:.buffered,defer:false)
+            window.isReleasedWhenClosed = false
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.title = "智能体岛 · 分析工作台"
+            window.appearance = NSAppearance(named:.darkAqua)
+            window.contentMinSize = NSSize(width:min(920,size.width),height:min(640,size.height))
+            window.center()
+            window.setFrameAutosaveName("AgentIslandStudio")
+            studio = window
+        }
+        guard let studio else { return }
+        let host = NSHostingView(rootView: StudioContainer14(store:store))
+        host.sizingOptions = []
+        studio.contentView = host
+        if studio.isMiniaturized { studio.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps:true)
+        studio.makeKeyAndOrderFront(nil)
+    }
+
     @objc func position() {
         guard let screen = NSScreen.screens.first else { return }
         let bounds = screen.frame
@@ -97,6 +131,7 @@ struct CanvasView:View {
         panel.setFrame(NSRect(x:round(bounds.midX-w/2),y:y,width:w,height:h),display:true)
         panel.orderFrontRegardless()
         if store.canvasExpanded { panel.makeKey() } else { panel.resignKey() }
+        store.system.refreshVisibility()
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
         show()
@@ -109,6 +144,7 @@ struct CanvasView:View {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
             menu.addItem(withTitle:"打开智能体岛",action:#selector(show),keyEquivalent:"").target = self
+            menu.addItem(withTitle:"分析工作台",action:#selector(showStudio),keyEquivalent:"").target = self
             menu.addItem(withTitle:"设置",action:#selector(prefs),keyEquivalent:",").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle:"退出",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
@@ -117,6 +153,7 @@ struct CanvasView:View {
     }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         timer?.invalidate()
+        store.system.stop()
         guard store.busy || store.refreshing else { return .terminateNow }
         store.shutdown()
         Task {
