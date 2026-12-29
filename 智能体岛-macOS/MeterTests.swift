@@ -5,7 +5,7 @@ import Foundation
         if CommandLine.arguments.contains("--live") {
             do {
                 let rows = try await CodexMeter().scan()
-                print("calls=\(rows.count) tokens=\(rows.compactMap(\.usage?.total).reduce(0,+)) estimatedUSD=\(rows.compactMap(\.cost).reduce(0,+)) unpriced=\(rows.filter { $0.cost == nil }.count) errors=0")
+                print("calls=\(rows.count) tokens=\(rows.compactMap(\.usage?.total).reduce(0,+)) estimatedUSD=\(rows.compactMap(\.cost).reduce(0,+)) assigned=\(rows.filter { !$0.directory.isEmpty }.count) projects=\(Set(rows.map(\.directory).filter { !$0.isEmpty }).count) unpriced=\(rows.filter { $0.cost == nil }.count) errors=0")
             } catch { print("errors=1"); exit(1) }
             return
         }
@@ -59,6 +59,23 @@ import Foundation
         try fm.removeItem(at: file)
         let remaining = try await meter.scan()
         precondition(remaining.count == 2)
+        let turns = [
+            #"{"type":"session_meta","payload":{"cwd":"/work/default"}}"#,
+            context, event("04",110),
+            #"{"type":"turn_context","payload":{"cwd":"/work/项目 A/","model":"gpt-6.2-sol"}}"#,
+            event("05",220),
+            #"{"type":"turn_context","payload":{"cwd":"relative","model":"unknown"}}"#,
+            event("06",330),
+            context, event("07",440)
+        ]
+        try Data(turns.joined(separator:"\n").utf8).write(to:file)
+        let paths = try await meter.scan().sorted { $0.date < $1.date }.suffix(4)
+        guard paths.map(\.directory) == ["/work/default","/work/项目 A","","/work/default"] else {
+            print("FAIL · session fallback, per-turn paths, invalid directory")
+            exit(1)
+        }
+        precondition(paths.allSatisfy { $0.prompt.isEmpty && $0.reply.isEmpty })
+        print("PASS · 会话目录、逐轮目录切换、无效目录与本地对话隔离")
         print("PASS · Codex usage, cache, forks, archives, partial writes, pricing")
     }
 }

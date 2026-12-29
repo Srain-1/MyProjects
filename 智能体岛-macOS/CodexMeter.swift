@@ -71,13 +71,13 @@ actor CodexMeter {
         return records.sorted { $0.date > $1.date }
     }
 
-    // Only project the model and token fields. No message bodies or tool arguments.
+    // Read only model, working directory and usage metadata. No message bodies or tool arguments.
     private struct Line: Decodable {
         let timestamp: String?
         let type: String
         let payload: Payload
         struct Payload: Decodable {
-            let type, model: String?
+            let type, model, cwd: String?
             let info: Info?
         }
         struct Info: Decodable {
@@ -91,20 +91,34 @@ actor CodexMeter {
     private func read(_ file: URL) throws -> [(EventKey, Record)] {
         let decoder = JSONDecoder()
         let newline = Data([10])
+        let session = Data("\"session_meta\"".utf8)
         let context = Data("\"turn_context\"".utf8)
         let tokens = Data("\"token_count\"".utf8)
         let bytes = try Data(contentsOf: file, options: .uncached)
         var calls: [(EventKey, Record)] = []
         var totals = Set<Int>()
         var model = ""
+        var sessionDirectory = ""
+        var directory = ""
+        func absolutePath(_ value: String) -> String {
+            guard value.hasPrefix("/"), !value.utf8.contains(0) else { return "" }
+            return URL(fileURLWithPath: value, isDirectory: true).standardizedFileURL.path
+        }
         var start = bytes.startIndex
         while start < bytes.endIndex {
             let end = bytes.range(of: newline, in: start..<bytes.endIndex)?.lowerBound ?? bytes.endIndex
             let range = start..<end
             start = end + 1
-            guard bytes.range(of: context, in: range) != nil || bytes.range(of: tokens, in: range) != nil,
+            guard bytes.range(of: context, in: range) != nil || bytes.range(of: tokens, in: range) != nil
+                    || bytes.range(of: session, in: range) != nil,
                   let line = try? decoder.decode(Line.self, from: bytes[range]) else { continue }
+            if line.type == "session_meta" {
+                sessionDirectory = absolutePath(line.payload.cwd ?? "")
+                directory = sessionDirectory
+                continue
+            }
             if line.type == "turn_context" {
+                directory = line.payload.cwd.map(absolutePath) ?? sessionDirectory
                 model = line.payload.model ?? ""
                 continue
             }
@@ -119,7 +133,7 @@ actor CodexMeter {
                   (0...usage.input).contains(usage.cached), usage.total > 0,
                   total > 0, totals.insert(total).inserted else { continue }
             let key = EventKey(time: time, cumulative: total, input: usage.input, cached: usage.cached, output: usage.output)
-            let record = Record(agent: .codex, prompt: "", directory: "", date: date, state: .success,
+            let record = Record(agent: .codex, prompt: "", directory: directory, date: date, state: .success,
                                 usage: usage, cost: CodexPricing.estimate(usage, model: model), model: model)
             calls.append((key, record))
         }

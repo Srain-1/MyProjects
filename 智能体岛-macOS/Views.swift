@@ -1,24 +1,6 @@
 import SwiftUI
 
-struct IslandCard: ViewModifier {
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        content
-            .background {
-                shape.fill(Color(red:0.018,green:0.018,blue:0.038).opacity(0.68))
-                    .overlay(shape.fill(.white.opacity(0.078)))
-                    .overlay(shape.strokeBorder(
-                        LinearGradient(colors: [.white.opacity(0.31), .white.opacity(0.10), .white.opacity(0.23)],
-                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
-            }
-    }
-}
-
-extension View {
-    func islandCard() -> some View { modifier(IslandCard()) }
-}
-
-private let islandGreen = Color(red: 0.04, green: 0.91, blue: 0.12)
+private let islandGreen = QuotaLevel.normal.color
 
 private func periodTitle(_ days: Int) -> String {
     days == 1 ? "今天" : "近 \(days) 天"
@@ -30,7 +12,7 @@ private struct PeriodMenu: View {
     var body: some View {
         Menu {
             Picker("时间范围", selection: $days) {
-                ForEach([1, 7, 30, 365], id: \.self) { day in
+                ForEach([1, 7, 30, 90, 365], id: \.self) { day in
                     Text(periodTitle(day)).tag(day)
                 }
             }
@@ -110,14 +92,16 @@ struct DashboardContent: View {
             case .overview:
                 let records = store.usageRecords.filter { $0.agent == store.agent }
                 VStack(spacing: 10) {
-                    OverviewQuota(store: store, today: Summary(records, days: 1, now: store.now))
-                    ActivityCard(records: records, now: store.now)
+                    OverviewQuota(store: store, today: Summary(records, days: store.trendDays, now: store.now))
+                    TrendCard(records: records, now: store.now, days: $store.trendDays)
+                        .frame(width:556,height:220)
                     TaskSummary(store: store)
                 }
             case .usage:
                 VStack(spacing: 10) {
-                    MetricsCard(summary: Summary(store.usageRecords, days: store.days, now: store.now), source: store.includeLocal ? "本机与工作台用量" : "工作台用量", days: $store.days)
-                    AgentTable(store: store)
+                    let summary = Summary(store.usageRecords, days: store.days, now: store.now)
+                    MetricsCard(summary: summary, source: store.includeLocal ? "本机与工作台用量" : "工作台用量", days: $store.days)
+                    UsageBreakdown(store: store, summary: summary)
                     ActivityCard(records: store.usageRecords, now: store.now)
                 }
             case .detail:
@@ -146,75 +130,17 @@ struct DashboardContent: View {
 
 private struct Meter: View {
     let fraction: Double
+    var color = islandGreen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         GeometryReader { geometry in
-            Capsule().fill(.white.opacity(0.20))
+            Capsule().fill(.white.opacity(0.12))
                 .overlay(alignment: .leading) {
-                    Capsule().fill(islandGreen)
+                    Capsule().fill(color)
                         .frame(width: geometry.size.width * min(1, max(0, fraction)))
+                        .animation(reduceMotion ? nil : .easeOut(duration:0.32),value:fraction)
                 }
         }
-    }
-}
-
-private struct AgentTable: View {
-    @ObservedObject var store: Store
-    var body: some View {
-        let summaries = Provider.allCases.map { agent in
-            Summary(store.usageRecords.filter { $0.agent == agent }, days: store.days, now: store.now)
-        }
-        let maximum = Double(max(1, summaries.compactMap(\.knownUsage?.total).max() ?? 0))
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("智能体").frame(width: 138, alignment: .leading)
-                Text("调用次数").frame(width: 80, alignment: .leading)
-                Text("Token").frame(width: 146, alignment: .leading)
-                Text("估算费用")
-                Spacer()
-            }
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.85))
-            .frame(height: 32)
-            ForEach(Provider.allCases.indices, id: \.self) { index in
-                let agent = Provider.allCases[index]
-                let usage = summaries[index]
-                Divider()
-                HStack(spacing: 0) {
-                    HStack(spacing: 9) {
-                        AgentMark(agent: agent).frame(width: 23, height: 23)
-                        Text(agent.rawValue)
-                    }
-                    .frame(width: 138, alignment: .leading)
-                    Text(usage.count.formatted()).frame(width: 80, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(usage.tokenLabel())
-                        Meter(fraction: Double(usage.knownUsage?.total ?? 0) / maximum)
-                            .frame(width: 114, height: 5)
-                    }
-                    .frame(width: 146, alignment: .leading)
-                    Text(usage.costLabel)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { store.compose(agent) } label: {
-                        HStack(spacing: 3) {
-                            Text("新任务")
-                            Image(systemName: "arrow.up.right")
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .frame(width: 54, height: 38, alignment: .trailing)
-                        .contentShape(Rectangle())
-                    }
-                    .help("使用 \(agent.rawValue) 新建任务")
-                }
-                .font(.system(size: 13.5, weight: .medium))
-                .lineLimit(1).minimumScaleFactor(0.65)
-                .frame(height: 41)
-                .help("≥ 表示只合计已知用量或费用，— 表示缺少数据")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
-        .frame(height: 210)
-        .islandCard()
     }
 }
 
@@ -230,18 +156,28 @@ private extension QuotaWindow {
 private struct OverviewQuota: View {
     @ObservedObject var store: Store
     let today: Summary
+    private var span: String { store.trendDays == 1 ? "今日" : "近 \(store.trendDays) 天" }
     private var connected: Bool { store.weekly != nil || store.fiveHour != nil }
 
     var body: some View {
-        VStack(alignment:.leading,spacing:11) {
+        VStack(alignment:.leading,spacing:10) {
             HStack {
                 Text(store.agent.rawValue + (store.agent == .codex ? " 额度" : " 工作台"))
                     .font(.system(size:16,weight:.semibold))
+                if store.agent == .codex {
+                    Text(store.localLabel).font(.system(size:12)).foregroundStyle(.white.opacity(0.72))
+                }
                 Spacer()
                 if store.agent == .codex {
-                    Circle().fill(connected ? islandGreen : .orange).frame(width:7,height:7)
-                    Text(connected ? "已连接" : store.refreshing ? "连接中" : "未获取额度")
-                        .font(.system(size:13)).help(store.quotaError)
+                    if let warning = store.quotaWarning {
+                        Label("\(warning.label)额度仅剩 \(warning.remaining)%",systemImage:"exclamationmark.triangle.fill")
+                            .font(.system(size:12.5,weight:.medium))
+                            .foregroundStyle(QuotaLevel(remaining:warning.remaining,warningThreshold:store.warningThreshold).color)
+                    } else {
+                        Circle().fill(connected ? islandGreen : .orange).frame(width:6,height:6)
+                        Text(connected ? "已连接" : store.refreshing ? "连接中" : "未获取额度")
+                            .font(.system(size:12.5)).help(store.quotaError)
+                    }
                 } else {
                     Button("连接设置", action:store.settings).font(.callout)
                 }
@@ -251,39 +187,39 @@ private struct OverviewQuota: View {
                     column("5 小时额度",store.fiveHour)
                     Divider()
                     column("每周额度",store.weekly)
-                }.frame(height:106).padding(.horizontal,4)
+                }.frame(height:95).padding(.horizontal,4)
             } else {
                 VStack(alignment:.leading,spacing:12) {
-                    Text("今日 Token 分布").foregroundStyle(.secondary)
+                    Text(span + " Token 分布").foregroundStyle(.secondary)
                     HStack {
                         Metric(title:"输入",value:today.tokenLabel(\.input),size:20)
                         Metric(title:"输出",value:today.tokenLabel(\.output),size:20)
                         Metric(title:"缓存读取",value:today.tokenLabel(\.cached),size:20)
                     }
                     Text("仅统计从工作台发送的任务，未接入账户额度。").font(.caption).foregroundStyle(.secondary)
-                }.frame(height:106)
+                }.frame(height:95)
             }
             Divider()
             HStack(spacing:20) {
-                Metric(title:"今日调用",value:today.count.formatted() + " 次")
+                Metric(title:span + "调用",value:today.count.formatted() + " 次")
                 Divider()
-                Metric(title:"今日 Token",value:today.tokenLabel())
+                Metric(title:span + " Token",value:today.tokenLabel())
                 Divider()
                 Metric(title:"估算费用",value:today.costLabel)
             }.frame(height:54).padding(.horizontal,6)
             .help(store.agent == .codex ? store.localLabel + " · 美元估算值，非账单" : "仅工作台 · 美元估算值，非账单")
-        }.padding(.horizontal,16).frame(height:247).islandCard()
+        }.padding(.horizontal,16).frame(height:221).islandCard()
     }
 
     private func column(_ title:String,_ window:QuotaWindow?) -> some View {
-        VStack(alignment:.leading,spacing:8) {
-            Text(title)
+        VStack(alignment:.leading,spacing:6) {
+            Text(title).font(.system(size:13.5,weight:.medium)).foregroundStyle(.white.opacity(0.89))
             HStack(alignment:.firstTextBaseline,spacing:9) {
                 Text(window.map { "\($0.remaining)%" } ?? "—")
                     .font(.system(size:30,weight:.semibold)).monospacedDigit()
                 Text("剩余").font(.system(size:13))
             }
-            Meter(fraction:Double(window?.remaining ?? 0)/100).frame(height:11)
+            Meter(fraction:Double(window?.remaining ?? 0)/100, color:QuotaLevel(remaining:window?.remaining ?? 0,warningThreshold:store.warningThreshold).color).frame(height:7)
             Text(window?.countdown(from:store.now) ?? (store.refreshing ? "读取中…" : "暂无数据"))
                 .font(.system(size:13)).foregroundStyle(.white.opacity(0.86))
         }.help(window?.reset.formatted() ?? store.quotaError)
@@ -312,7 +248,7 @@ private struct AgentDetail: View {
                     Spacer()
                     Text(quota.map { "已使用 \(100 - $0.remaining)%" } ?? "未获取账户额度")
                 }
-                Meter(fraction: Double(quota?.remaining ?? 0) / 100).frame(height: 8)
+                Meter(fraction: Double(quota?.remaining ?? 0) / 100, color:QuotaLevel(remaining:quota?.remaining ?? 0,warningThreshold:store.warningThreshold).color).frame(height: 7)
                 Divider().padding(.vertical, 2)
                 HStack(spacing: 11) {
                     Metric(title: periodTitle(store.days) + "调用", value: summary.count.formatted() + " 次", size: 22)
@@ -439,12 +375,13 @@ private struct ActivityCard: View {
     let records: [Record]
     let now: Date
     @State private var mode = ActivityMode.daily
+    @State private var range = 90
     private let calendar = Calendar.current
 
-    // Keep the heatmap on a rolling year even when the summary uses a shorter period.
+    // The activity calendar has its own visible time scale.
     private var columns: [[Bucket]] {
         let today = calendar.startOfDay(for: now)
-        let first = calendar.date(byAdding: .day, value: -364, to: today)!
+        let first = calendar.date(byAdding: .day, value: 1 - range, to: today)!
         let grouped = Dictionary(grouping: records.filter { $0.date >= first && $0.date <= now }) {
             calendar.startOfDay(for: $0.date)
         }
@@ -479,13 +416,20 @@ private struct ActivityCard: View {
     }
 
     var body: some View {
-        let start = calendar.date(byAdding: .day, value: -364, to: calendar.startOfDay(for: now))!
+        let start = calendar.date(byAdding: .day, value: 1 - range, to: calendar.startOfDay(for: now))!
         let matrix = columns
         let peak = Double(max(1, matrix.flatMap { $0 }.compactMap(\.tokens).max() ?? 0))
-        VStack(spacing: 14) {
+        let width = range == 365 ? (mode == .weekly ? 14.0 : 11.0) : (524 - CGFloat(matrix.count - 1) * 3) / CGFloat(max(1,matrix.count))
+        VStack(spacing: 10) {
             HStack(spacing: 6) {
                 Text("Token 活动").font(.system(size: 15, weight: .semibold))
                 Spacer()
+                Menu {
+                    Picker("活动范围", selection:$range) {
+                        ForEach([30,90,365], id:\.self) { day in Text("近 \(day) 天").tag(day) }
+                    }
+                } label: { Text("近 \(range) 天") }
+                    .menuStyle(.borderlessButton).fixedSize().font(.system(size:12))
                 ForEach(ActivityMode.allCases, id: \.self) { choice in
                     Button { mode = choice } label: {
                         Text(choice.rawValue)
@@ -503,16 +447,16 @@ private struct ActivityCard: View {
                         VStack(spacing: 3) {
                             ForEach(column) { bucket in
                                 if bucket.id < start && mode != .weekly {
-                                    Color.clear.frame(width: 11, height: 11)
+                                    Color.clear.frame(width:width, height: 11)
                                 } else {
-                                    cell(bucket, peak: peak)
+                                    cell(bucket, peak: peak, width:width)
                                 }
                             }
                         }
                         .frame(height: 95, alignment: .top)
                         .overlay(alignment: .topLeading) {
-                            if let date = column.first?.id, calendar.component(.day, from: date) <= 7 {
-                                Text("\(calendar.component(.month, from: date))月")
+                            if let date = column.first?.id, range < 365 || calendar.component(.day, from: date) <= 7 {
+                                Text(range == 365 ? "\(calendar.component(.month, from: date))月" : max(date,start).formatted(.dateTime.month(.twoDigits).day(.twoDigits)))
                                     .font(.system(size: 10, weight: .medium))
                                     .fixedSize().offset(y: 103)
                             }
@@ -520,7 +464,7 @@ private struct ActivityCard: View {
                     }
                 }
                 .padding(.bottom, 30)
-                .padding(.trailing, 10)
+                .padding(.trailing, range == 365 ? 10 : 0)
             }
             .defaultScrollAnchor(.trailing)
             .frame(height: 125)
@@ -530,13 +474,13 @@ private struct ActivityCard: View {
         .islandCard()
     }
 
-    private func cell(_ bucket: Bucket, peak: Double) -> some View {
+    private func cell(_ bucket: Bucket, peak: Double, width: CGFloat) -> some View {
         let ratio = Double(bucket.tokens ?? 0) / peak
         let blue = Color(red: 0.05 + 0.34 * ratio, green: 0.56 + 0.22 * ratio, blue: 1)
         let description = bucket.label + "  " + (bucket.tokens.map { $0.formatted() + " Token" } ?? "用量未知")
         return RoundedRectangle(cornerRadius: 2)
             .fill(ratio > 0 ? blue.opacity(0.28 + sqrt(ratio) * 0.72) : .white.opacity(0.055))
-            .frame(width: mode == .weekly ? 14 : 11, height: mode == .weekly ? 95 : 11)
+            .frame(width: width, height: mode == .weekly ? 95 : 11)
             .overlay { if bucket.tokens == nil { Text("?").font(.system(size: 9)) } }
             .help(description)
             .accessibilityLabel(description)

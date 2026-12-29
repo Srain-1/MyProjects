@@ -11,10 +11,10 @@ struct CanvasView:View {
     @ObservedObject var store:Store
     var body:some View {
         IslandRoot(store:store)
-            .frame(width:store.expanded ? IslandSize.width : 286, height:store.expanded ? 706+store.notch : 34,alignment:.top)
+            .frame(width:store.canvasExpanded ? IslandSize.width : 286, height:store.canvasExpanded ? 706+store.notch : 34,alignment:.top)
             .scaleEffect(store.scale,anchor:.top)
-            .frame(width:(store.expanded ? IslandSize.width : 286)*store.scale,
-                   height:(store.expanded ? 706+store.notch : 34)*store.scale,alignment:.top)
+            .frame(width:(store.canvasExpanded ? IslandSize.width : 286)*store.scale,
+                   height:(store.canvasExpanded ? 706+store.notch : 34)*store.scale,alignment:.top)
     }
 }
 
@@ -89,19 +89,20 @@ struct CanvasView:View {
         let notch = screen.safeAreaInsets.top
         let scale = IslandSize.scale(bounds.size,notch:notch)
         store.notch = notch/scale
-        store.scale = store.expanded ? scale : 1
-        let w = store.expanded ? IslandSize.width*scale : 286
-        let h = store.expanded ? ceil(706*scale + notch) : 34
-        let y = bounds.maxY - h - (store.expanded ? 0 : max(notch,bounds.maxY-screen.visibleFrame.maxY)+4)
+        store.scale = store.canvasExpanded ? scale : 1
+        store.collapsedInset = (max(notch,bounds.maxY-screen.visibleFrame.maxY)+4)/scale
+        let w = store.canvasExpanded ? IslandSize.width*scale : 286
+        let h = store.canvasExpanded ? ceil(706*scale + notch) : 34
+        let y = bounds.maxY - h - (store.canvasExpanded ? 0 : max(notch,bounds.maxY-screen.visibleFrame.maxY)+4)
         panel.setFrame(NSRect(x:round(bounds.midX-w/2),y:y,width:w,height:h),display:true)
         panel.orderFrontRegardless()
-        if store.expanded { panel.makeKey() } else { panel.resignKey() }
+        if store.canvasExpanded { panel.makeKey() } else { panel.resignKey() }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
         show()
         return true
     }
-    @objc func show() { store.expanded = true; position() }
+    @objc func show() { store.setExpanded(true) }
     @objc func prefs() { if store.page != .settings { store.settings() }; show() }
     @objc func menuPress() {
         guard let btn = status.button else { return }

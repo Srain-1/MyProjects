@@ -50,13 +50,6 @@ struct NotchShape: Shape {
     }
 }
 
-struct Chip: ViewModifier {
-    var selected = false
-    func body(content:Content) -> some View {
-        content.background(Capsule().fill(.white.opacity(selected ? 0.31 : 0.115)))
-            .overlay(Capsule().strokeBorder(LinearGradient(colors:[.white.opacity(0.24),.white.opacity(0.045),.white.opacity(0.14)],startPoint:.top,endPoint:.bottom)))
-    }
-}
 struct IslandRoot: View {
     @ObservedObject var store: Store
     @StateObject private var library: ProjectLibrary
@@ -64,10 +57,13 @@ struct IslandRoot: View {
         self.store = store
         _library = StateObject(wrappedValue: ProjectLibrary(testing: store.testing))
     }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+    @Namespace private var tabSelection
     private var showsProviders: Bool { [.overview, .task, .usage, .detail].contains(store.page) }
 
     var body: some View {
-        VStack(spacing:8) {
+        ZStack(alignment:.top) {
             if store.expanded {
                 VStack(spacing:0) {
                     Color.clear.frame(height:store.notch)
@@ -88,22 +84,19 @@ struct IslandRoot: View {
                     footer.frame(height:48)
                 }
                 .frame(width:IslandSize.width)
-                .background {
-                    ZStack {
-                        Smoke()
-                        LinearGradient(stops:[.init(color:.black,location:0),.init(color:.black.opacity(0.96),location:0.38),.init(color:Color(red:0.19,green:0.19,blue:0.26).opacity(0.42),location:0.80),.init(color:Color(red:0.43,green:0.43,blue:0.58).opacity(0.45),location:1)],startPoint:.top,endPoint:.bottom)
-                    }
-                }
+                .background { IslandGlass() }
                 .clipShape(NotchShape())
-                .overlay(NotchShape().stroke(LinearGradient(colors:[.clear,.white.opacity(0.24)],startPoint:.top,endPoint:.bottom),lineWidth:0.8))
+                .overlay(NotchShape().stroke(LinearGradient(colors:[.clear,.white.opacity(0.10),.white.opacity(0.40)],startPoint:.top,endPoint:.bottom),lineWidth:0.85).allowsHitTesting(false))
                 .overlay(alignment:.bottom) {
                     if !store.notice.isEmpty {
                         Text(store.notice).font(.system(size:13)).padding(.horizontal,12).padding(.vertical,9)
                             .background(.black.opacity(0.96),in:Capsule()).padding(.bottom,42).allowsHitTesting(false)
                     }
                 }
+                .transition(.scale(scale:0.38,anchor:.top).combined(with:.opacity))
             }
             capsule
+                .padding(.top, store.expanded ? store.notch + 672 : (store.canvasExpanded ? store.collapsedInset : 0))
         }
         .font(.system(size:14,weight:.regular)).foregroundStyle(.white)
         .buttonStyle(.plain).preferredColorScheme(.dark).tint(.white)
@@ -127,10 +120,16 @@ struct IslandRoot: View {
             ForEach([Page.overview, .tasks, .usage, .projects, .settings], id:\.self) { page in
                 let labels: [Page:String] = [.overview:"总览",.tasks:"任务",.usage:"用量",.projects:"项目",.settings:"设置"]
                 let selected = store.page.section == page
-                Button { store.navigate(page) } label: {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration:0.22)) { store.navigate(page) }
+                } label: {
                     Text(labels[page] ?? "").font(.system(size:15,weight:selected ? .semibold : .medium))
-                        .frame(width:58,height:28)
-                        .background { if selected { Capsule().fill(.white.opacity(0.16)).modifier(Chip()) } }
+                        .frame(width:58,height:29)
+                         .background {
+                            if selected {
+                                Color.clear.modifier(Chip(selected:true)).matchedGeometryEffect(id:"tab",in:tabSelection)
+                            }
+                        }
                         .contentShape(Capsule())
                 }.accessibilityAddTraits(selected ? .isSelected : [])
             }
@@ -154,7 +153,8 @@ struct IslandRoot: View {
                     HStack(spacing:6) {
                         AgentMark(agent:p).frame(width:18,height:18)
                         Text(p.rawValue)
-                    }.padding(.leading,6).padding(.trailing,12).frame(height:28)
+                    }.font(.system(size:13.5,weight:.medium))
+                        .padding(.leading,6).padding(.trailing,12).frame(height:29)
                         .modifier(Chip(selected:store.agent == p && store.page != .usage))
                 }
             }
@@ -188,26 +188,47 @@ struct IslandRoot: View {
         }.frame(width:546)
     }
     private var capsule: some View {
-        Button { store.toggle() } label: {
-            HStack(spacing:7) {
-                let window = store.weekly ?? store.fiveHour
-                Circle().stroke(window?.remaining == 0 ? Color.orange : .green,lineWidth:2.2).frame(width:11,height:11)
-                if let window {
+        let warning = store.quotaWarning
+        let window = store.weekly ?? store.fiveHour
+        let remaining = warning?.remaining ?? window?.remaining
+        let tint = remaining.map { QuotaLevel(remaining:$0,warningThreshold:store.warningThreshold).color } ?? Color.secondary
+        let isHovering = hovering && !store.expanded
+        return Button { store.toggle() } label: {
+            HStack(spacing:8) {
+                if store.busy {
+                    ProgressView().controlSize(.small).accessibilityLabel("任务运行中")
+                } else if warning != nil {
+                    Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(tint)
+                } else {
+                    Circle().stroke(tint,lineWidth:2.2).frame(width:10,height:10)
+                }
+                if let warning {
+                    Text("\(warning.label)剩余 \(warning.remaining)%").foregroundStyle(tint)
+                } else if let window {
                     Text("Codex  \(window.remaining)%")
                 } else { Text("智能体岛") }
-                Text("·")
-                if store.busy { Text("1 个任务运行中") }
-                else if store.pending != nil { Text("1 个任务待确认") }
-                else {
+                Text("·").foregroundStyle(.secondary)
+                if store.busy { Text("任务运行中") }
+                else if store.pending != nil { Text("1 个待确认") }
+                else if isHovering, let window = store.fiveHour, warning == nil {
+                    Text("5 小时剩余 \(window.remaining)%")
+                } else {
                     let today = Summary(store.usageRecords,days:1,now:store.now)
                     Text("今日 \(today.count) 次调用")
                 }
-            }.font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.82)
-                .padding(.horizontal,14).frame(maxWidth:286).fixedSize(horizontal:true,vertical:false).frame(height:34)
-                .background { Smoke().clipShape(Capsule()) }
-                .background(.black.opacity(0.7),in:Capsule())
-                .modifier(Chip())
-        }.help("智能体岛 · 点击展开或收起 · Codex 显示" + (store.weekly == nil ? "5 小时" : "每周") + "剩余额度")
+                if isHovering { Image(systemName:"chevron.down").font(.caption.bold()) }
+            }.font(.system(size:13,weight:.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.80)
+                .padding(.horizontal,isHovering ? 18 : 14).frame(maxWidth:286).fixedSize(horizontal:true,vertical:false).frame(height:34)
+                .background {
+                    Smoke().overlay(Color.black.opacity(0.48)).clipShape(Capsule())
+                }
+                .overlay(Capsule().strokeBorder(.white.opacity(0.24),lineWidth:0.75).allowsHitTesting(false))
+                .contentShape(Capsule())
+        }
+        .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .snappy(duration:0.19),value:isHovering)
+        .animation(reduceMotion ? nil : .snappy(duration:0.22),value:store.busy)
+        .help("智能体岛 · 点击展开或收起 · Codex " + (warning?.label ?? (store.weekly == nil ? "5 小时" : "每周")) + "剩余额度")
         .contextMenu {
             Button("新建任务") { store.compose(store.agent); if !store.expanded { store.toggle() } }
             Button("退出智能体岛") { NSApp.terminate(nil) }
@@ -246,7 +267,7 @@ struct Preferences: View {
         } catch { message = error.localizedDescription }
     }
     var body:some View {
-        VStack(alignment:.leading,spacing:14) {
+        VStack(alignment:.leading,spacing:11) {
             Picker("智能体",selection:$choice) {
                 ForEach(Provider.allCases) { p in Text(p.rawValue).tag(p) }
             }.pickerStyle(.segmented).labelsHidden()
@@ -288,7 +309,16 @@ struct Preferences: View {
                 }
             }
             Divider()
-            Toggle("统计本机 Codex 用量（含归档）",isOn:$store.includeLocal).toggleStyle(.switch).tint(.green)
+            HStack {
+                Toggle("统计本机 Codex 用量",isOn:$store.includeLocal).toggleStyle(.switch).tint(.green)
+                Spacer()
+                Picker("低额度提醒", selection:$store.warningThreshold) {
+                    Text("关闭").tag(0)
+                    ForEach([10,20,30],id:\.self) { percent in
+                        Text("剩余 \(percent)%").tag(percent)
+                    }
+                }.fixedSize().help("达到设定阈值时，在总览和收起的胶囊内持续提醒")
+            }
             Text("本机用量约每分钟同步，按标准 API 价格估算。工作台单价只用于新建任务。账户额度每 5 分钟刷新。")
                 .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
