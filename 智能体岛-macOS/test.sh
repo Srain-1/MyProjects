@@ -12,3 +12,5 @@ swiftc -swift-version 5 Core.swift CodexMeter.swift MeterTests.swift -o .build/m
 .build/meter-tests
 swiftc -swift-version 5 -parse-as-library Projects.swift ProjectTests.swift -o .build/project-tests
 .build/project-tests
+swiftc -swift-version 5 -parse-as-library Core.swift Trends.swift TrendTests.swift -o .build/trend-tests
+.build/trend-tests

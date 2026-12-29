@@ -16,6 +16,20 @@ enum Page {
     @Published var page = Page.overview
     @Published var agent = Provider.codex
     @Published var days = 30
+    @Published var trendDays = 1
+    @Published var warningThreshold = 20 {
+        didSet {
+            if !testing { UserDefaults.standard.set(warningThreshold, forKey:"quotaWarningPercent") }
+        }
+    }
+    var quotaWarning: (label:String, remaining:Int)? {
+        guard warningThreshold > 0 else { return nil }
+        let windows: [(String,QuotaWindow?)] = [("5 小时",fiveHour),("每周",weekly)]
+        return windows.compactMap { label, value -> (String,Int)? in
+            guard let value, value.remaining <= warningThreshold else { return nil }
+            return (label,value.remaining)
+        }.min { $0.1 < $1.1 }
+    }
     @Published var records = [Record]()
     // Local Codex telemetry is never persisted with user-created tasks.
     @Published var localUsage = [Record]()
@@ -61,6 +75,9 @@ enum Page {
     @Published var scale: CGFloat = 1
     var modal = false
     var onResize: () -> Void = {}
+    @Published var canvasExpanded = true
+    @Published var collapsedInset: CGFloat = 0
+    private var collapseTask: Task<Void, Never>?
     let testing: Bool
     private var canSave = true
     private var job: Task<Void,Never>?
@@ -81,6 +98,7 @@ enum Page {
         directory = defaults.string(forKey:"folder") ?? (FileManager.default.fileExists(atPath:project + "/Core.swift") ? project : NSHomeDirectory() + "/Documents")
         guard !testing else { return }
         includeLocal = !defaults.bool(forKey:"workbenchOnly")
+        warningThreshold = defaults.object(forKey:"quotaWarningPercent") as? Int ?? 20
         pinned = defaults.bool(forKey:"pinned")
         do { records = try History.load() } catch {
             canSave = false
@@ -97,8 +115,30 @@ enum Page {
     }
 
     func toggle() {
-        expanded.toggle()
-        onResize()
+        setExpanded(!expanded)
+    }
+
+    func setExpanded(_ open: Bool) {
+        collapseTask?.cancel()
+        let animate = !testing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if open || !animate {
+            canvasExpanded = open
+            onResize()
+        }
+        if animate {
+            withAnimation(open ? .spring(duration:0.36,bounce:0.12) : .easeInOut(duration:0.22)) {
+                expanded = open
+            }
+        } else { expanded = open }
+        if !open && animate {
+            // Keep the panel tall just until the closing transition has completed.
+            collapseTask = Task { [weak self] in
+                do { try await Task.sleep(for:.milliseconds(230)) } catch { return }
+                guard let self, !self.expanded else { return }
+                self.canvasExpanded = false
+                self.onResize()
+            }
+        }
     }
 
     func navigate(_ target: Page) {

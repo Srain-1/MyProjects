@@ -8,7 +8,23 @@ import SwiftUI
         store.quota = Quota(fiveHour:QuotaWindow(remaining:0,reset:store.now.addingTimeInterval(1)),
                             weekly:QuotaWindow(remaining:10,reset:store.now.addingTimeInterval(20)))
         precondition(store.fiveHour?.remaining == 0 && store.weekly?.remaining == 10)
+        precondition(store.warningThreshold == 20 && store.quotaWarning?.remaining == 0)
+        precondition(store.quotaWarning?.label == "5 小时")
+        precondition(QuotaLevel(remaining: 5) == .critical && QuotaLevel(remaining: 6) == .low)
+        precondition(QuotaLevel(remaining: 20) == .low && QuotaLevel(remaining: 21) == .normal)
+        precondition(QuotaLevel(remaining: 29, warningThreshold: 30) == .low)
+        precondition(QuotaLevel(remaining: 11, warningThreshold: 10) == .normal)
+        precondition(QuotaLevel(remaining: 5, warningThreshold: 0) == .critical)
         store.now = store.now.addingTimeInterval(2)
+        precondition(store.quotaWarning?.label == "每周")
+        store.warningThreshold = 0
+        precondition(store.quotaWarning == nil)
+        store.warningThreshold = 10
+        precondition(store.quotaWarning?.remaining == 10)
+        store.now = store.now.addingTimeInterval(20)
+        precondition(store.quotaWarning == nil)
+        store.now = store.now.addingTimeInterval(-20)
+        print("PASS · 提醒阈值、双窗口优先级及独立过期")
         precondition(store.fiveHour == nil && store.weekly?.remaining == 10)
         store.select(.claude)
         precondition(store.page == .overview && store.agent == .claude)
@@ -117,6 +133,18 @@ import SwiftUI
         for _ in 0..<100 where direct.busy { try await Task.sleep(for:.milliseconds(20)) }
         precondition(!direct.busy && direct.running == nil && direct.records.first?.state == .stopped)
         print("PASS · 直接发送、任务中心运行状态与手动停止")
+        let a = Record(agent:.codex,prompt:"",directory:"/one/shared")
+        var b = Record(agent:.codex,prompt:"",directory:"/two/shared")
+        b.model = "model-1"
+        b.usage = Usage(input:30,output:12)
+        var c = Record(agent:.deepseek,prompt:"",directory:"/one/shared")
+        c.usage = Usage(input:11,output:2)
+        let entries = [a,b,c,Record(agent:.codex,prompt:"",directory:"")]
+        let projects = UsageGroup.rows(entries, by:.project)
+        precondition(projects.count == 3 && projects.first?.tokens == 42)
+        precondition(projects.first(where:{$0.title=="未归属"})?.count == 2)
+        precondition(UsageGroup.rows(entries,by:.model).first?.title == "model-1")
+        print("PASS · 同名项目隔离、仅文本与缺少目录的记录未归属、模型排序")
         let sizing = Store(testing:true)
         for page in [Page.overview, .tasks, .usage, .projects, .detail, .settings, .task] {
             sizing.page = page
@@ -124,6 +152,16 @@ import SwiftUI
             let size = host.fittingSize
             precondition(size.width == IslandSize.width && size.height == 706, "面板布局溢出")
         }
-        print("PASS · 五个导航页、用量详情和新建任务统一尺寸")
+        sizing.setExpanded(false)
+        precondition(!sizing.expanded && !sizing.canvasExpanded)
+        sizing.setExpanded(true)
+        precondition(sizing.expanded && sizing.canvasExpanded && sizing.page == .task)
+        for span in [7,30] {
+            sizing.page = .overview
+            sizing.trendDays = span
+            let host = NSHostingView(rootView:IslandRoot(store:sizing))
+            precondition(host.fittingSize == CGSize(width:612,height:706))
+        }
+        print("PASS · 五个导航页、用量详情、新建任务、收起与展开、趋势周期统一尺寸")
     }
 }

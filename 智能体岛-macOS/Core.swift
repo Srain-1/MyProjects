@@ -69,6 +69,7 @@ struct Summary {
     func total(_ key: KeyPath<Usage, Int>) -> Int? {
         items.allSatisfy { $0.usage != nil } ? items.compactMap { $0.usage?[keyPath: key] }.reduce(0,+) : nil
     }
+    init(items: [Record]) { self.items = items }
     init(_ records: [Record], days: Int, now: Date = Date()) {
         let cal = Calendar.current
         let start = cal.date(byAdding: .day, value: 1 - days, to: cal.startOfDay(for: now))!
