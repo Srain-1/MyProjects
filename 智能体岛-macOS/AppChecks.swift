@@ -5,7 +5,7 @@ import SwiftUI
         _ = NSApplication.shared
         let store = Store(testing:true)
         let version = try System14.releaseVersion(Data(contentsOf:URL(fileURLWithPath:"Info.plist")))
-        precondition(version == "1.4")
+        precondition(version == "1.4.1")
         precondition((try? System14.releaseVersion(Data())) == nil)
         precondition(!store.system.shortcut && !store.system.desktop && !store.system.hideFullscreen)
         let mixed = Store(testing:true)

@@ -110,12 +110,7 @@ struct IslandRoot: View {
     }
     private var header: some View {
         HStack(spacing:6) {
-            HStack(alignment:.bottom, spacing:2.5) {
-                ForEach([7,12,17], id:\.self) { height in
-                    Capsule().fill(height == 17 ? Color.green : .white)
-                        .frame(width:4.5,height:CGFloat(height))
-                }
-            }
+            Image(nsImage:IslandMark.brandImage).accessibilityHidden(true)
             Text("智能体岛").font(.system(size:17, weight:.semibold))
             Spacer()
             ForEach([Page.overview, .tasks, .usage, .projects, .settings], id:\.self) { page in
