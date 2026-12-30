@@ -46,8 +46,8 @@ struct CanvasView:View {
         }
         item.submenu = edit
         NSApp.mainMenu = menus
-        status = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName:"chart.bar.fill",accessibilityDescription:"智能体岛")
+        status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+        status.button?.image = IslandMark.menuImage
         status.button?.toolTip = "智能体岛 · 点击切换，右键打开菜单"
         status.button?.target = self
         status.button?.action = #selector(menuPress)
@@ -139,6 +139,9 @@ struct CanvasView:View {
     }
     @objc func show() { store.setExpanded(true) }
     @objc func prefs() { if store.page != .settings { store.settings() }; show() }
+    @objc private func revealApp() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
     @objc func menuPress() {
         guard let btn = status.button else { return }
         if NSApp.currentEvent?.type == .rightMouseUp {
@@ -146,6 +149,7 @@ struct CanvasView:View {
             menu.addItem(withTitle:"打开智能体岛",action:#selector(show),keyEquivalent:"").target = self
             menu.addItem(withTitle:"分析工作台",action:#selector(showStudio),keyEquivalent:"").target = self
             menu.addItem(withTitle:"设置",action:#selector(prefs),keyEquivalent:",").target = self
+            menu.addItem(withTitle:"在访达中显示",action:#selector(revealApp),keyEquivalent:"").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle:"退出",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
             menu.popUp(positioning:nil,at:NSPoint(x:0,y:btn.bounds.minY),in:btn)

@@ -18,3 +18,4 @@ swiftc -swift-version 5 -parse-as-library -DANALYTICS_TEST Core.swift Layout.swi
 .build/analytics-tests
 swiftc -swift-version 5 -D CONNECTION_TEST -parse-as-library Core.swift Services.swift Connections14.swift ConnectionTests14.swift -o .build/check-connections
 .build/check-connections
+./check-icon.sh

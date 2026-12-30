@@ -142,7 +142,10 @@ import UniformTypeIdentifiers
         var paths = Set(all.map(Analysis14.project))
         if let path { paths.insert(path) }
         return VStack(alignment:.leading,spacing:5) {
-            Label("智能体岛",systemImage:"chart.bar.fill").font(.title2.bold()).padding(10)
+            HStack(spacing:8) {
+                Image(nsImage:IslandMark.brandImage).accessibilityHidden(true)
+                Text("智能体岛").font(.title2.bold())
+            }.padding(10)
             item("用量分析","chart.xyaxis.line",path == nil && !monthly) {
                 monthly = false; store.studioProject = nil
             }

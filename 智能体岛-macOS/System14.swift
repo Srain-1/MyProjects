@@ -238,7 +238,7 @@ private struct DesktopUsage14: View {
         let today = Summary(store.usageRecords,days:1,now:store.now)
         VStack(spacing:12) {
             HStack {
-                Image(systemName:"chart.bar.fill").foregroundStyle(.mint)
+                Image(nsImage:IslandMark.brandImage).accessibilityHidden(true)
                 Text("Codex 剩余额度").font(.headline)
                 Spacer()
                 Text(store.now,style:.time).foregroundStyle(.secondary)
